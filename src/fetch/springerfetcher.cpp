@@ -37,7 +37,7 @@
 #include <QUrlQuery>
 
 namespace {
-  static const char* SPRINGER_BASE_URL = "http://api.springer.com/metadata/pam";
+  static const char* SPRINGER_BASE_URL = "https://api.springernature.com/metadata/pam";
   static const char* SPRINGER_API_KEY = "m2z42cbw68qhhjcrm8tbj2hc";
   static const int SPRINGER_QUERY_COUNT = 10;
 }
@@ -64,7 +64,12 @@ QString SpringerFetcher::attribution() const {
 }
 
 bool SpringerFetcher::canSearch(Fetch::FetchKey k) const  {
-  return k == Title || k == Person || k == Keyword || k == ISBN || k == DOI || k == Raw;
+  return k == Title || k == Person || k == Keyword || k == ISBN || k == DOI;
+}
+
+// only single ISBN values
+bool SpringerFetcher::canSearchMultiple() const {
+  return false;
 }
 
 bool SpringerFetcher::canFetch(int type) const {
@@ -127,11 +132,7 @@ QUrl SpringerFetcher::searchUrl() {
 
 void SpringerFetcher::parseData(QByteArray& data_) {
   QDomDocument dom;
-#if (QT_VERSION < QT_VERSION_CHECK(6, 5, 0))
-  if(!dom.setContent(data_, false)) {
-#else
   if(!dom.setContent(data_, QDomDocument::ParseOption::Default)) {
-#endif
     myWarning() << "server did not return valid XML.";
     return;
   }

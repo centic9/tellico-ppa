@@ -28,7 +28,7 @@
 #include "../field.h"
 #include "../fieldformat.h"
 #include "../images/imagefactory.h"
-#include "../utils/mapvalue.h"
+#include "../utils/objvalue.h"
 #include "../utils/guiproxy.h"
 #include "../gui/combobox.h"
 #include "../gui/lineedit.h"
@@ -56,10 +56,26 @@
 
 namespace {
   static const uint IMDB_DEFAULT_CAST_SIZE = 10;
+
+  QString certificateValue(const QString& country, const QString& rating) {
+    if(rating.isEmpty()) return rating;
+    QString cert = rating;
+    // set default certification, assuming US for now
+    if(cert == QLatin1StringView("Not Rated")) {
+      cert = QLatin1Char('U');
+    }
+    if(country == QLatin1StringView("United States")) {
+      cert += QStringLiteral(" (USA)");
+    } else if(!country.isEmpty()) {
+      cert += QStringLiteral(" (%1)").arg(country);
+    }
+    return cert;
+  }
 }
 
 using namespace Tellico;
 using Tellico::Fetch::IMDBFetcher;
+using namespace Qt::Literals::StringLiterals;
 
 IMDBFetcher::IMDBFetcher(QObject* parent_) : Fetcher(parent_),
     m_job(nullptr), m_started(false), m_imageSize(MediumImage),
@@ -78,8 +94,7 @@ bool IMDBFetcher::canFetch(int type) const {
 
 // imdb can search title only
 bool IMDBFetcher::canSearch(Fetch::FetchKey k) const {
-  // Raw searches are intended to be the imdb url
-  return k == Title || k == Raw;
+  return k == Title;
 }
 
 void IMDBFetcher::readConfigHook(const KConfigGroup& config_) {
@@ -101,7 +116,7 @@ void IMDBFetcher::search() {
   QJsonObject vars;
   switch(request().key()) {
     case Title:
-      operationName = QLatin1String("Search");
+      operationName = QStringLiteral("Search");
       query = searchQuery();
       vars.insert(QLatin1String("searchTerms"), request().value());
       break;
@@ -112,13 +127,13 @@ void IMDBFetcher::search() {
         QRegularExpression ttEndRx(QStringLiteral("/(tt\\d+)/?$"));
         auto match = ttEndRx.match(request().value());
         if(match.hasMatch()) {
-          operationName = QLatin1String("TitleFull");
+          operationName = QStringLiteral("TitleFull");
           query = titleQuery();
           vars.insert(QLatin1String("id"), match.captured(1));
         } else {
           // fallback to a general search
           myDebug() << "bad url";
-          operationName = QLatin1String("Search");
+          operationName = QStringLiteral("Search");
           query = searchQuery();
           vars.insert(QLatin1String("searchTerms"), request().value());
         }
@@ -137,7 +152,7 @@ void IMDBFetcher::search() {
   payload.insert(QLatin1String("variables"), vars);
 
   m_job = KIO::storedHttpPost(QJsonDocument(payload).toJson(),
-                              QUrl(QLatin1String("https://api.graphql.imdb.com")),
+                              QUrl(QStringLiteral("https://api.graphql.imdb.com")),
                               KIO::HideProgressInfo);
   configureJob(m_job);
   connect(m_job.data(), &KJob::result,
@@ -155,7 +170,7 @@ void IMDBFetcher::stop() {
 
   m_started = false;
 
-  emit signalDone(this);
+  Q_EMIT signalDone(this);
 }
 
 void IMDBFetcher::slotComplete(KJob*) {
@@ -190,7 +205,7 @@ void IMDBFetcher::slotComplete(KJob*) {
     if(entry) {
       FetchResult* r = new FetchResult(this, entry);
       m_entries.insert(r->uid, entry);
-      emit signalResultFound(r);
+      Q_EMIT signalResultFound(r);
     }
     stop();
     return;
@@ -203,21 +218,20 @@ void IMDBFetcher::slotComplete(KJob*) {
     message(jsonError.errorString(), MessageHandler::Error);
   }
 
-  const auto objectMap = doc.object()
-                            .value(QLatin1String("data")).toObject()
-                            .value(QLatin1String("mainSearch")).toObject().toVariantMap();
-  auto list = objectMap.value(QLatin1String("edges")).toList();
+  const auto docObj = doc.object()
+                         .value("data"_L1).toObject()
+                         .value("mainSearch"_L1).toObject();
+  const auto list = docObj["edges"_L1].toArray();
   for(const auto& edge: std::as_const(list)) {
-    const auto map = edge.toMap().value(QLatin1String("node"))
-                         .toMap().value(QLatin1String("entity")).toMap();
-    const auto id = mapValue(map, "id");
-    const auto title = mapValue(map, "titleText", "text");
-    const auto year = mapValue(map, "releaseYear", "year");
+    const auto obj = edge["node"_L1]["entity"_L1].toObject();
+    const auto id = objValue(obj, "id");
+    const auto title = objValue(obj, "titleText", "text");
+    const auto year = objValue(obj, "releaseYear", "year");
 
     FetchResult* r = new FetchResult(this, title, year);
     m_matches.insert(r->uid, id);
-    m_titleTypes.insert(r->uid, mapValue(map, "titleType", "text"));
-    emit signalResultFound(r);
+    m_titleTypes.insert(r->uid, objValue(obj, "titleType", "text"));
+    Q_EMIT signalResultFound(r);
   }
 
   stop();
@@ -261,7 +275,7 @@ void IMDBFetcher::configureJob(QPointer<KIO::StoredTransferJob> job_) {
   KJobWidgets::setWindow(job_, GUI::Proxy::widget());
   job_->addMetaData(QStringLiteral("content-type"), QStringLiteral("Content-Type: application/json"));
   job_->addMetaData(QStringLiteral("accept"), QStringLiteral("application/json"));
-  job_->addMetaData(QStringLiteral("origin"), QLatin1String("https://www.imdb.com"));
+  job_->addMetaData(QStringLiteral("origin"), QStringLiteral("https://www.imdb.com"));
   QStringList headers;
   headers += QStringLiteral("x-imdb-client-name: imdb-web-next-localized");
 
@@ -283,7 +297,7 @@ void IMDBFetcher::configureJob(QPointer<KIO::StoredTransferJob> job_) {
 }
 
 Tellico::Data::EntryPtr IMDBFetcher::readGraphQL(const QString& imdbId_, const QString& titleType_) {
-  const auto query = titleType_ == QLatin1String("TV Series") ? episodeQuery() : titleQuery();
+  const auto query = titleType_ == QLatin1StringView("TV Series") ? episodeQuery() : titleQuery();
   QJsonObject vars;
   vars.insert(QLatin1String("id"), imdbId_);
 
@@ -293,13 +307,27 @@ Tellico::Data::EntryPtr IMDBFetcher::readGraphQL(const QString& imdbId_, const Q
   payload.insert(QLatin1String("variables"), vars);
 
   QPointer<KIO::StoredTransferJob> job = KIO::storedHttpPost(QJsonDocument(payload).toJson(),
-                                                             QUrl(QLatin1String("https://api.graphql.imdb.com")),
+                                                             QUrl(QStringLiteral("https://api.graphql.imdb.com")),
                                                              KIO::HideProgressInfo);
   configureJob(job);
 
   if(!job->exec()) {
-    myDebug() << "IMDB: graphql failure";
-    myDebug() << job->errorString();
+    QJsonDocument doc = QJsonDocument::fromJson(job->data());
+    if(doc.isNull()) {
+      myDebug() << job->errorString();
+      job->uiDelegate()->showErrorMessage();
+    } else {
+      const auto docObj = doc.object();
+      const auto errors = docObj["errors"_L1].toArray();
+      QStringList msgList;
+      for(const QJsonValue& error : errors) {
+        msgList += error["message"_L1].toString();
+        myDebug() << error["message"_L1].toString();
+      }
+      if(!msgList.isEmpty()) {
+        message(msgList.join("\n"_L1), MessageHandler::Error);
+      }
+    }
     return Data::EntryPtr();
   }
 
@@ -326,33 +354,32 @@ Tellico::Data::EntryPtr IMDBFetcher::parseResult(const QByteArray& data_) {
   }
   Data::CollPtr coll(new Data::VideoCollection(true));
   Data::EntryPtr entry(new Data::Entry(coll));
-  const auto objectMap = doc.object()
-                            .value(QLatin1String("data")).toObject()
-                            .value(QLatin1String("title")).toObject().toVariantMap();
-  entry->setField(QStringLiteral("title"), mapValue(objectMap, "titleText", "text"));
-  entry->setField(QStringLiteral("year"), mapValue(objectMap, "releaseYear", "year"));
-  entry->setField(QStringLiteral("language"), mapValue(objectMap, "spokenLanguages", "spokenLanguages"));
-  entry->setField(QStringLiteral("plot"), mapValue(objectMap, "plot", "plotText", "plainText"));
-  entry->setField(QStringLiteral("genre"), mapValue(objectMap, "genres", "genres", "text"));
-  entry->setField(QStringLiteral("nationality"), mapValue(objectMap, "countriesOfOrigin", "countries", "text"));
-  entry->setField(QStringLiteral("audio-track"), mapValue(objectMap, "technicalSpecifications", "soundMixes", "items", "text"));
-  entry->setField(QStringLiteral("aspect-ratio"), mapValue(objectMap, "technicalSpecifications", "aspectRatios", "items", "aspectRatio"));
-  entry->setField(QStringLiteral("color"), mapValue(objectMap, "technicalSpecifications", "colorations", "items", "text"));
-  const int runTime = mapValue(objectMap, "runtime", "seconds").toInt();
+  const auto docObj = doc.object();
+  const auto obj = docObj["data"_L1]["title"_L1].toObject();
+  entry->setField(QStringLiteral("title"), objValue(obj, "titleText", "text"));
+  entry->setField(QStringLiteral("year"), objValue(obj, "releaseYear", "year"));
+  entry->setField(QStringLiteral("language"), objValue(obj, "spokenLanguages", "spokenLanguages"));
+  entry->setField(QStringLiteral("plot"), objValue(obj, "plot", "plotText", "plainText"));
+  entry->setField(QStringLiteral("genre"), objValue(obj, "genres", "genres", "text"));
+  entry->setField(QStringLiteral("nationality"), objValue(obj, "countriesOfOrigin", "countries", "text"));
+  entry->setField(QStringLiteral("audio-track"), objValue(obj, "technicalSpecifications", "soundMixes", "items", "text"));
+  entry->setField(QStringLiteral("aspect-ratio"), objValue(obj, "technicalSpecifications", "aspectRatios", "items", "aspectRatio"));
+  entry->setField(QStringLiteral("color"), objValue(obj, "technicalSpecifications", "colorations", "items", "text"));
+  const int runTime = obj["runtime"_L1]["seconds"_L1].toInt();
   if(runTime > 0) {
     entry->setField(QStringLiteral("running-time"), QString::number(runTime/60));
   }
-  entry->setField(QStringLiteral("language"), mapValue(objectMap, "spokenLanguages", "spokenLanguages", "text"));
-  entry->setField(QStringLiteral("plot"), mapValue(objectMap, "plot", "plotText", "plainText"));
+  entry->setField(QStringLiteral("language"), objValue(obj, "spokenLanguages", "spokenLanguages", "text"));
+  entry->setField(QStringLiteral("plot"), objValue(obj, "plot", "plotText", "plainText"));
 
   if(m_imageSize != NoImage) {
-    QUrl imageUrl(mapValue(objectMap, "primaryImage", "url"));
+    QUrl imageUrl(objValue(obj, "primaryImage", "url"));
     // LargeImage just means use default available size
     if(m_imageSize != LargeImage) {
       // limit to 256 for small and 640 for medium
       const int maxDim = m_imageSize == SmallImage ? 256 : 640;
-      const auto imageWidth = mapValue(objectMap, "primaryImage", "width").toFloat();
-      const auto imageHeight = mapValue(objectMap, "primaryImage", "height").toFloat();
+      const auto imageWidth = objValue(obj, "primaryImage", "width").toFloat();
+      const auto imageHeight = objValue(obj, "primaryImage", "height").toFloat();
       const auto ratio = imageWidth/imageHeight;
       int newWidth, newHeight;
       if(ratio < 1) {
@@ -368,76 +395,69 @@ Tellico::Data::EntryPtr IMDBFetcher::parseResult(const QByteArray& data_) {
     entry->setField(QStringLiteral("cover"), ImageFactory::addImage(imageUrl, true));
   }
 
-  QStringList studios;
-  auto list = objectMap.value(QLatin1String("companyCredits")).toMap().value(QLatin1String("edges")).toList();
-  for(const auto& edge: std::as_const(list)) {
-    studios += mapValue(edge.toMap(), "node", "company", "companyText", "text");
-  }
-  entry->setField(QStringLiteral("studio"), studios.join(FieldFormat::delimiterString()));
+  entry->setField(QStringLiteral("studio"),
+                  objValue(obj, "companyCredits", "edges", "node", "company", "companyText", "text"));
 
   const QString certification(QStringLiteral("certification"));
-  QString cert = mapValue(objectMap, "certificate", "rating");
+  QString cert = objValue(obj, "certificate", "rating");
   if(!cert.isEmpty()) {
-    // set default certification, assuming US for now
-    if(cert == QLatin1String("Not Rated")) {
-      cert = QLatin1Char('U');
-    }
-    const QString certCountry = mapValue(objectMap, "certificate", "country", "text");
-    if(certCountry == QLatin1String("United States")) {
-      cert += QStringLiteral(" (USA)");
-    } else if(!certCountry.isEmpty()) {
-      cert += QStringLiteral(" (%1)").arg(certCountry);
-    }
-    const QStringList& certsAllowed = coll->fieldByName(certification)->allowed();
-    if(certsAllowed.contains(cert)) {
+    cert = certificateValue(objValue(obj, "certificate", "country", "text"), cert);
+    if(coll->fieldByName(certification)->allowed().contains(cert)) {
       entry->setField(certification, cert);
     } else {
       myLog() << "Skipping certification as not allowed:" << cert;
     }
   }
 
+  const auto certArray = obj["certificates"_L1]["edges"_L1].toArray();
+  const QString allc(QStringLiteral("allcertification"));
+  if(optionalFields().contains(allc) && !certArray.isEmpty()) {
+    if(!coll->hasField(allc)) {
+      Data::FieldPtr f(new Data::Field(allc, allOptionalFields().value(allc), Data::Field::Table));
+      f->setFlags(Data::Field::AllowGrouped);
+      coll->addField(f);
+    }
+    QStringList certs;
+    for(const auto& node : certArray) {
+      auto certObj = node["node"_L1].toObject();
+      const auto cert = certificateValue(objValue(certObj, "country", "text"),
+                                         objValue(certObj, "rating"));
+      if(!cert.isEmpty()) {
+        certs += cert;
+      }
+    }
+    certs.removeDuplicates();
+    entry->setField(allc, certs.join(FieldFormat::rowDelimiterString()));
+  }
+
   QStringList directors;
-  list = objectMap.value(QLatin1String("principalDirectors")).toList();
+  auto list = obj["principalDirectors"_L1].toArray();
   for(const auto& director: std::as_const(list)) {
-    directors += mapValue(director.toMap(), "credits", "name", "nameText", "text");
+    directors += objValue(director.toObject(), "credits", "name", "nameText", "text");
   }
   // favor principalDirectors over all the directors, but episodes may be directors only
   if(list.isEmpty()) {
-    list = objectMap.value(QLatin1String("directors")).toMap().value(QLatin1String("edges")).toList();
+    list = obj["directors"_L1]["edges"_L1].toArray();
     for(const auto& edge: std::as_const(list)) {
-      directors += mapValue(edge.toMap(), "node", "name", "nameText", "text");
+      directors += objValue(edge.toObject(), "node", "name", "nameText", "text");
     }
   }
   entry->setField(QStringLiteral("director"), directors.join(FieldFormat::delimiterString()));
 
-  QStringList producers;
-  list = objectMap.value(QLatin1String("producers")).toMap().value(QLatin1String("edges")).toList();
-  for(const auto& edge: std::as_const(list)) {
-    producers += mapValue(edge.toMap(), "node", "name", "nameText", "text");
-  }
-  entry->setField(QStringLiteral("producer"), producers.join(FieldFormat::delimiterString()));
-
-  QStringList composers;
-  list = objectMap.value(QLatin1String("composers")).toMap().value(QLatin1String("edges")).toList();
-  for(const auto& edge: std::as_const(list)) {
-    composers += mapValue(edge.toMap(), "node", "name", "nameText", "text");
-  }
-  entry->setField(QStringLiteral("composer"), composers.join(FieldFormat::delimiterString()));
-
-  QStringList writers;
-  list = objectMap.value(QLatin1String("writers")).toMap().value(QLatin1String("edges")).toList();
-  for(const auto& edge: std::as_const(list)) {
-    writers += mapValue(edge.toMap(), "node", "name", "nameText", "text");
-  }
-  entry->setField(QStringLiteral("writer"), writers.join(FieldFormat::delimiterString()));
+  entry->setField(QStringLiteral("producer"),
+                  objValue(obj, "producers", "edges", "node", "name", "nameText", "text"));
+  entry->setField(QStringLiteral("composer"),
+                  objValue(obj, "composers", "edges", "node", "name", "nameText", "text"));
+  entry->setField(QStringLiteral("writer"),
+                  objValue(obj, "writers", "edges", "node", "name", "nameText", "text"));
 
   QStringList cast;
-  list = objectMap.value(QLatin1String("cast")).toMap().value(QLatin1String("edges")).toList();
+  list = obj["cast"_L1]["edges"_L1].toArray();
   for(const auto& edge: std::as_const(list)) {
-    const auto map = edge.toMap().value(QLatin1String("node")).toMap();
-    cast += mapValue(map, "name", "nameText", "text")
+    const auto o = edge["node"_L1].toObject();
+    cast += objValue(o, "name", "nameText", "text")
           + FieldFormat::columnDelimiterString()
-          + mapValue(map, "characters", "name");
+          + objValue(o, "characters", "name");
     if(cast.count() >= m_numCast) {
       break;
     }
@@ -449,7 +469,7 @@ Tellico::Data::EntryPtr IMDBFetcher::parseResult(const QByteArray& data_) {
     coll->addField(Data::Field::createDefaultField(Data::Field::ImdbField));
   }
   if(coll->hasField(imdb) && coll->fieldByName(imdb)->type() == Data::Field::URL) {
-    entry->setField(imdb, mapValue(objectMap, "canonicalUrl"));
+    entry->setField(imdb, objValue(obj, "canonicalUrl"));
   }
 
   const QString imdbRating(QStringLiteral("imdb-rating"));
@@ -460,9 +480,7 @@ Tellico::Data::EntryPtr IMDBFetcher::parseResult(const QByteArray& data_) {
       f->setProperty(QStringLiteral("maximum"), QStringLiteral("10"));
       coll->addField(f);
     }
-    const auto value = objectMap.value(QLatin1String("ratingsSummary")).toMap()
-                                .value(QLatin1String("aggregateRating")).toFloat();
-    entry->setField(imdbRating, QString::number(value));
+    entry->setField(imdbRating, objValue(obj, "ratingsSummary", "aggregateRating"));
   }
 
   const QString origtitle(QStringLiteral("origtitle"));
@@ -470,40 +488,37 @@ Tellico::Data::EntryPtr IMDBFetcher::parseResult(const QByteArray& data_) {
     Data::FieldPtr f(new Data::Field(origtitle, i18n("Original Title")));
     f->setFormatType(FieldFormat::FormatTitle);
     coll->addField(f);
-    entry->setField(origtitle, mapValue(objectMap, "originalTitleText", "text"));
+    entry->setField(origtitle, objValue(obj, "originalTitleText", "text"));
   }
 
   const QString alttitle(QStringLiteral("alttitle"));
   if(optionalFields().contains(alttitle)) {
-    Data::FieldPtr f(new Data::Field(alttitle, i18n("Alternative Titles"), Data::Field::Table));
+    Data::FieldPtr f(new Data::Field(alttitle, allOptionalFields().value(alttitle), Data::Field::Table));
     f->setFormatType(FieldFormat::FormatTitle);
     coll->addField(f);
     QStringList akas;
-    list = objectMap.value(QLatin1String("akas")).toMap().value(QLatin1String("edges")).toList();
+    list = obj["akas"_L1]["edges"_L1].toArray();
     for(const auto& edge: std::as_const(list)) {
-      akas += mapValue(edge.toMap(), "node", "text");
+      akas += objValue(edge.toObject(), "node", "text");
     }
     akas.removeDuplicates();
     entry->setField(alttitle, akas.join(FieldFormat::rowDelimiterString()));
   }
 
   const QString episode(QStringLiteral("episode"));
-  if(mapValue(objectMap, "titleType", "text") == QLatin1String("TV Series") &&
+  if(objValue(obj, "titleType", "text") == QLatin1StringView("TV Series") &&
      optionalFields().contains(episode)) {
     coll->addField(Data::Field::createDefaultField(Data::Field::EpisodeField));
     QStringList episodes;
-    list = objectMap.value(QLatin1String("episodes")).toMap()
-                    .value(QLatin1String("episodes")).toMap()
-                    .value(QLatin1String("edges")).toList();
+    list = obj["episodes"_L1]["episodes"_L1]["edges"_L1].toArray();
     for(const auto& edge: std::as_const(list)) {
-      const auto nodeMap = edge.toMap().value(QLatin1String("node")).toMap();
-      QString row = mapValue(nodeMap, "titleText", "text");
-      const auto seriesMap = nodeMap.value(QLatin1String("series")).toMap();
+      const auto nodeObj = edge["node"_L1].toObject();
+      QString row = objValue(nodeObj, "titleText", "text");
+      const auto seriesObj = nodeObj["series"_L1].toObject();
       // future episodes have a "Episode #" start
-      if(!row.startsWith(QLatin1String("Episode #")) &&
-         seriesMap.contains(QLatin1String("displayableEpisodeNumber"))) {
-        row += FieldFormat::columnDelimiterString() + mapValue(seriesMap, "displayableEpisodeNumber", "displayableSeason", "text")
-             + FieldFormat::columnDelimiterString() + mapValue(seriesMap, "displayableEpisodeNumber", "episodeNumber", "text");
+      if(!row.startsWith("Episode #"_L1) && seriesObj.contains("displayableEpisodeNumber"_L1)) {
+        row += FieldFormat::columnDelimiterString() + objValue(seriesObj, "displayableEpisodeNumber", "displayableSeason", "text")
+             + FieldFormat::columnDelimiterString() + objValue(seriesObj, "displayableEpisodeNumber", "episodeNumber", "text");
       }
       episodes += row;
     }
@@ -518,8 +533,8 @@ QString IMDBFetcher::defaultName() {
 }
 
 QString IMDBFetcher::defaultIcon() {
-  return favIcon(QUrl(QLatin1String("https://www.imdb.com")),
-                 QUrl(QLatin1String("https://m.media-amazon.com/images/G/01/imdb/images-ANDW73HA/favicon_desktop_32x32._CB1582158068_.png")));
+  return favIcon(QUrl(QStringLiteral("https://www.imdb.com")),
+                 QUrl(QStringLiteral("https://m.media-amazon.com/images/G/01/imdb/images-ANDW73HA/favicon_desktop_32x32._CB1582158068_.png")));
 }
 
 //static
@@ -552,11 +567,7 @@ IMDBFetcher::ConfigWidget::ConfigWidget(QWidget* parent_, const IMDBFetcher* fet
   m_numCast->setMaximum(99);
   m_numCast->setMinimum(0);
   m_numCast->setValue(IMDB_DEFAULT_CAST_SIZE);
-#if (QT_VERSION < QT_VERSION_CHECK(5, 14, 0))
-  void (QSpinBox::* textChanged)(const QString&) = &QSpinBox::valueChanged;
-#else
   void (QSpinBox::* textChanged)(const QString&) = &QSpinBox::textChanged;
-#endif
   connect(m_numCast, textChanged, this, &ConfigWidget::slotSetModified);
   l->addWidget(m_numCast, row, 1);
   QString w = i18n("The list of cast members may include many people. Set the maximum number returned from the search.");
@@ -592,19 +603,12 @@ IMDBFetcher::ConfigWidget::ConfigWidget(QWidget* parent_, const IMDBFetcher* fet
   localeGroupLayout->addWidget(m_systemLocaleRadioButton, 0, 0);
   localeGroupLayout->addWidget(m_customLocaleRadioButton, 1, 0);
   localeGroupLayout->addWidget(m_customLocaleEdit, 1, 1);
-  localeGroupBox->setLayout(localeGroupLayout);
 
   auto localeGroup = new QButtonGroup(localeGroupBox);
   localeGroup->addButton(m_systemLocaleRadioButton, 0 /* id */);
   localeGroup->addButton(m_customLocaleRadioButton, 1 /* id */);
-#if (QT_VERSION < QT_VERSION_CHECK(5, 15, 0))
-  void (QButtonGroup::* buttonClicked)(int) = &QButtonGroup::buttonClicked;
-  connect(localeGroup, buttonClicked, this, &ConfigWidget::slotSetModified);
-  connect(localeGroup, buttonClicked, this, &ConfigWidget::slotLocaleChanged);
-#else
   connect(localeGroup, &QButtonGroup::idClicked, this, &ConfigWidget::slotSetModified);
   connect(localeGroup, &QButtonGroup::idClicked, this, &ConfigWidget::slotLocaleChanged);
-#endif
   connect(m_customLocaleEdit, &QLineEdit::textChanged, this, &ConfigWidget::slotSetModified);
 
   l->setRowStretch(++row, 10);

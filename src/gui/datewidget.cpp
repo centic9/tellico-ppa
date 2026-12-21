@@ -105,7 +105,7 @@ DateWidget::DateWidget(QWidget* parent_) : QWidget(parent_) {
   l->addWidget(m_yearSpin, 1);
   l->setStretchFactor(m_yearSpin, 1);
 
-  void (SpinBox::* valueChangedInt)(int) = &SpinBox::valueChanged;
+  void (SpinBox::* valueChangedInt)(qint64) = &SpinBox::valueChanged;
   void (KComboBox::* indexChanged)(int) = &KComboBox::currentIndexChanged;
   connect(m_daySpin, valueChangedInt, this, &DateWidget::slotDateChanged);
   connect(m_monthCombo, indexChanged, this, &DateWidget::slotDateChanged);
@@ -145,7 +145,7 @@ void DateWidget::slotDateChanged() {
     QDate d(y, m, day);
     setDate(d);
   }
-  emit signalModified();
+  Q_EMIT signalModified();
 }
 
 QDate DateWidget::date() const {
@@ -216,7 +216,7 @@ void DateWidget::setDate(const QDate& date_) {
   m_yearSpin->blockSignals(false);
 
   if(oldDate != date_) {
-    emit signalModified();
+    Q_EMIT signalModified();
   }
 }
 

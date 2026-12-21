@@ -36,7 +36,6 @@ public:
 
 private Q_SLOTS:
   void initTestCase();
-  void cleanup();
   void testTitle();
   void testPerson();
   void testKeyword();
@@ -49,7 +48,6 @@ private Q_SLOTS:
 
 private:
   bool m_hasConfigFile;
-  bool m_needToWait;
   KSharedConfig::Ptr m_config;
 };
 

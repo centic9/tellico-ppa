@@ -78,6 +78,7 @@
 #include "utils/tellico_utils.h"
 #include "utils/bibtexhandler.h" // needed for bibtex options
 #include "utils/datafileregistry.h"
+#include "utils/isbnvalidator.h"
 #include "tellico_debug.h"
 
 #include <KComboBox>
@@ -100,7 +101,6 @@
 #include <KXMLGUIFactory>
 #include <KAboutData>
 #include <KIconLoader>
-#include <kwidgetsaddons_version.h>
 
 #define HAVE_STYLE_MANAGER __has_include(<KStyleManager>)
 #if HAVE_STYLE_MANAGER
@@ -209,7 +209,6 @@ MainWindow::MainWindow(QWidget* parent_/*=0*/) : KXmlGuiWindow(parent_),
   new ApplicationInterface(this);
   new CollectionInterface(this);
 
-  MARK_LINE;
   QTimer::singleShot(0, this, &MainWindow::slotInit);
 }
 
@@ -227,7 +226,6 @@ void MainWindow::slotInit() {
   if(m_editDialog) {
     return;
   }
-  MARK;
 
   m_editDialog = new EntryEditDialog(this);
   Controller::self()->addObserver(m_editDialog);
@@ -244,32 +242,21 @@ void MainWindow::slotInit() {
 }
 
 void MainWindow::initStatusBar() {
-  MARK;
   m_statusBar = new Tellico::StatusBar(this);
   setStatusBar(m_statusBar);
 }
 
 void MainWindow::initActions() {
-  MARK;
   /*************************************************
    * File->New menu
    *************************************************/
   QSignalMapper* collectionMapper = new QSignalMapper(this);
-#if (QT_VERSION < QT_VERSION_CHECK(5, 15, 0))
-  void (QSignalMapper::* mappedInt)(int) = &QSignalMapper::mapped;
-  connect(collectionMapper, mappedInt, this, &MainWindow::slotFileNew);
-#else
   connect(collectionMapper, &QSignalMapper::mappedInt, this, &MainWindow::slotFileNew);
-#endif
 
   m_newCollectionMenu = new KActionMenu(i18n("New Collection"), this);
   m_newCollectionMenu->setIcon(QIcon::fromTheme(QStringLiteral("document-new")));
   m_newCollectionMenu->setToolTip(i18n("Create a new collection"));
-#if KWIDGETSADDONS_VERSION >= QT_VERSION_CHECK(5,77,0)
   m_newCollectionMenu->setPopupMode(QToolButton::InstantPopup);
-#else
-  m_newCollectionMenu->setDelayed(false);
-#endif
   actionCollection()->addAction(QStringLiteral("file_new_collection"), m_newCollectionMenu);
 
   QAction* action;
@@ -335,6 +322,8 @@ void MainWindow::initActions() {
   action->setToolTip(i18n("Open an existing document"));
   m_fileOpenRecent = KStandardAction::openRecent(this, SLOT(slotFileOpenRecent(const QUrl&)), actionCollection());
   m_fileOpenRecent->setToolTip(i18n("Open a recently used file"));
+  action = KStandardAction::close(this, SLOT(slotFileClose()), actionCollection());
+  action->setToolTip(i18n("Close the current collection"));
   m_fileSave = KStandardAction::save(this, SLOT(slotFileSave()), actionCollection());
   m_fileSave->setToolTip(i18n("Save the document"));
   action = KStandardAction::saveAs(this, SLOT(slotFileSaveAs()), actionCollection());
@@ -348,23 +337,8 @@ void MainWindow::initActions() {
 
   action = KStandardAction::print(this, SLOT(slotFilePrint()), actionCollection());
   action->setToolTip(i18n("Print the contents of the collection..."));
-#ifdef USE_KHTML
-  {
-    KHTMLPart w;
-    // KHTMLPart printing was broken in KDE until KHTML 5.16
-    const QString version =  w.componentData().version();
-    const uint major = version.section(QLatin1Char('.'), 0, 0).toUInt();
-    const uint minor = version.section(QLatin1Char('.'), 1, 1).toUInt();
-    if(major == 5 && minor < 16) {
-      myWarning() << "Printing is broken for KDE Frameworks < 5.16. Please upgrade";
-      action->setEnabled(false);
-    }
-  }
-#else
-  // print preview is only available with QWebEngine
   action = KStandardAction::printPreview(this, SLOT(slotFilePrintPreview()), actionCollection());
   action->setToolTip(i18n("Preview the contents of the collection..."));
-#endif
 
   action = KStandardAction::quit(this, SLOT(slotFileQuit()), actionCollection());
   action->setToolTip(i18n("Quit the application"));
@@ -372,20 +346,12 @@ void MainWindow::initActions() {
 /**************** Import Menu ***************************/
 
   QSignalMapper* importMapper = new QSignalMapper(this);
-#if (QT_VERSION < QT_VERSION_CHECK(5, 15, 0))
-  connect(importMapper, mappedInt, this, &MainWindow::slotFileImport);
-#else
   connect(importMapper, &QSignalMapper::mappedInt, this, &MainWindow::slotFileImport);
-#endif
 
   KActionMenu* importMenu = new KActionMenu(i18n("&Import"), this);
   importMenu->setIcon(QIcon::fromTheme(QStringLiteral("document-import")));
   importMenu->setToolTip(i18n("Import the collection data from other formats"));
-#if KWIDGETSADDONS_VERSION >= QT_VERSION_CHECK(5,77,0)
   importMenu->setPopupMode(QToolButton::InstantPopup);
-#else
-  importMenu->setDelayed(false);
-#endif
   actionCollection()->addAction(QStringLiteral("file_import"), importMenu);
 
 #define IMPORT_ACTION(TYPE, NAME, TEXT, TIP, ICON) \
@@ -421,6 +387,10 @@ void MainWindow::initActions() {
   IMPORT_ACTION(Import::DataCrow, "file_import_datacrow", i18n("Import Data Crow Data..."),
                 i18n("Import data from Data Crow"),
                 QIcon::fromTheme(QStringLiteral("datacrow"), QIcon(QLatin1String(":/icons/datacrow"))));
+
+  IMPORT_ACTION(Import::OnMyShelf, "file_import_onmyshelf", i18n("Import OnMyShelf Data..."),
+                i18n("Import data from OnMyShelf"),
+                QIcon::fromTheme(QStringLiteral("onmyshelf"), QIcon(QLatin1String(":/icons/onmyshelf"))));
 
   IMPORT_ACTION(Import::Referencer, "file_import_referencer", i18n("Import Referencer Data..."),
                 i18n("Import data from Referencer"),
@@ -463,7 +433,7 @@ void MainWindow::initActions() {
 
   IMPORT_ACTION(Import::FreeDB, "file_import_freedb", i18n("Import Audio CD Data..."),
                 i18n("Import audio CD information"), mimeIcon("media/audiocd", "application/x-cda"));
-#if !defined (HAVE_OLD_KCDDB) && !defined (HAVE_KCDDB)
+#ifndef HAVE_KCDDB
   action->setEnabled(false);
 #endif
 
@@ -499,20 +469,12 @@ void MainWindow::initActions() {
 /**************** Export Menu ***************************/
 
   QSignalMapper* exportMapper = new QSignalMapper(this);
-#if (QT_VERSION < QT_VERSION_CHECK(5, 15, 0))
-  connect(exportMapper, mappedInt, this, &MainWindow::slotFileExport);
-#else
   connect(exportMapper, &QSignalMapper::mappedInt, this, &MainWindow::slotFileExport);
-#endif
 
   KActionMenu* exportMenu = new KActionMenu(i18n("&Export"), this);
   exportMenu->setIcon(QIcon::fromTheme(QStringLiteral("document-export")));
   exportMenu->setToolTip(i18n("Export the collection data to other formats"));
-#if KWIDGETSADDONS_VERSION >= QT_VERSION_CHECK(5,77,0)
   exportMenu->setPopupMode(QToolButton::InstantPopup);
-#else
-  exportMenu->setDelayed(false);
-#endif
   actionCollection()->addAction(QStringLiteral("file_export"), exportMenu);
 
 #define EXPORT_ACTION(TYPE, NAME, TEXT, TIP, ICON) \
@@ -596,11 +558,7 @@ void MainWindow::initActions() {
 
   KActionMenu* addEntryMenu = new KActionMenu(i18n("Add Entry"), this);
   addEntryMenu->setIcon(QIcon::fromTheme(QStringLiteral("list-add")));
-#if KWIDGETSADDONS_VERSION >= QT_VERSION_CHECK(5,77,0)
   addEntryMenu->setPopupMode(QToolButton::InstantPopup);
-#else
-  addEntryMenu->setDelayed(false);
-#endif
   actionCollection()->addAction(QStringLiteral("coll_add_entry"), addEntryMenu);
 
   action = actionCollection()->addAction(QStringLiteral("edit_search_internet"), this, SLOT(slotShowFetchDialog()));
@@ -688,11 +646,7 @@ void MainWindow::initActions() {
   action->setToolTip(i18n("Check for duplicate citation keys"));
 
   QSignalMapper* citeMapper = new QSignalMapper(this);
-#if (QT_VERSION < QT_VERSION_CHECK(5, 15, 0))
-  connect(citeMapper, mappedInt, this, &MainWindow::slotCiteEntry);
-#else
   connect(citeMapper, &QSignalMapper::mappedInt, this, &MainWindow::slotCiteEntry);
-#endif
 
   action = actionCollection()->addAction(QStringLiteral("cite_clipboard"), citeMapper, mapVoid);
   action->setText(i18n("Copy Bibtex to Cli&pboard"));
@@ -707,23 +661,13 @@ void MainWindow::initActions() {
   citeMapper->setMapping(action, Cite::CiteLyxpipe);
 
   m_updateMapper = new QSignalMapper(this);
-#if (QT_VERSION < QT_VERSION_CHECK(5, 15, 0))
-  void (QSignalMapper::* mappedString)(const QString&) = &QSignalMapper::mapped;
-  connect(m_updateMapper, mappedString,
-          Controller::self(), &Controller::slotUpdateSelectedEntries);
-#else
   connect(m_updateMapper, &QSignalMapper::mappedString,
           Controller::self(), &Controller::slotUpdateSelectedEntries);
-#endif
 
   m_updateEntryMenu = new KActionMenu(i18n("&Update Entry"), this);
   m_updateEntryMenu->setIcon(QIcon::fromTheme(QStringLiteral("document-export")));
   m_updateEntryMenu->setIconText(i18nc("Update Entry", "Update"));
-#if KWIDGETSADDONS_VERSION >= QT_VERSION_CHECK(5,77,0)
   m_updateEntryMenu->setPopupMode(QToolButton::InstantPopup);
-#else
-  m_updateEntryMenu->setDelayed(false);
-#endif
   actionCollection()->addAction(QStringLiteral("coll_update_entry"), m_updateEntryMenu);
 
   m_updateAll = actionCollection()->addAction(QStringLiteral("update_entry_all"), m_updateMapper, mapVoid);
@@ -788,12 +732,7 @@ void MainWindow::initActions() {
 
   m_entryGrouping = new KSelectAction(i18n("&Group Selection"), this);
   m_entryGrouping->setToolTip(i18n("Change the grouping of the collection"));
-#if KWIDGETSADDONS_VERSION >= QT_VERSION_CHECK(5,78,0)
-  void (KSelectAction::* triggeredInt)(int) = &KSelectAction::indexTriggered;
-#else
-  void (KSelectAction::* triggeredInt)(int) = &KSelectAction::triggered;
-#endif
-  connect(m_entryGrouping, triggeredInt, this, &MainWindow::slotChangeGrouping);
+  connect(m_entryGrouping, &KSelectAction::indexTriggered, this, &MainWindow::slotChangeGrouping);
   actionCollection()->addAction(QStringLiteral("change_entry_grouping"), m_entryGrouping);
 
   action = actionCollection()->addAction(QStringLiteral("quick_filter_accel"), this, SLOT(slotFilterLabelActivated()));
@@ -826,11 +765,12 @@ void MainWindow::initActions() {
 #undef mimeIcon
 
 void MainWindow::initDocument() {
-  MARK;
+  // initialize the image factory before the document is created
+  ImageFactory::init();
   Data::Document* doc = Data::Document::self();
   Kernel::self()->resetHistory();
 
-  KConfigGroup config(KSharedConfig::openConfig(), QLatin1String("General Options"));
+  KConfigGroup config(KSharedConfig::openConfig(), QStringLiteral("General Options"));
   doc->setLoadAllImages(config.readEntry("Load All Images", false));
 
   // allow status messages from the document
@@ -853,11 +793,10 @@ void MainWindow::initDocument() {
 }
 
 void MainWindow::initView() {
-  MARK;
-  // initialize the image factory before the entry models are created
-  ImageFactory::init();
-
   m_entryView = new EntryView(this);
+  m_entryView->setAcceptDrops(true);
+  m_entryView->installEventFilter(new DropHandler(this));
+
   connect(m_entryView, &EntryView::signalTellicoAction,
           this, &MainWindow::slotURLAction);
 
@@ -865,13 +804,8 @@ void MainWindow::initView() {
   // using QMainWindow::setCorner does not seem to work
   // https://wiki.qt.io/Technical_FAQ#Is_it_possible_for_either_the_left_or_right_dock_areas_to_have_full_height_of_their_side_rather_than_having_the_bottom_take_the_full_width.3F
   m_dummyWindow = new QMainWindow(this);
-#ifdef USE_KHTML
-  m_entryView->view()->setWhatsThis(i18n("<qt>The <i>Entry View</i> shows a formatted view of the entry's contents.</qt>"));
-  m_dummyWindow->setCentralWidget(m_entryView->view());
-#else
   m_entryView->setWhatsThis(i18n("<qt>The <i>Entry View</i> shows a formatted view of the entry's contents.</qt>"));
   m_dummyWindow->setCentralWidget(m_entryView);
-#endif
   m_dummyWindow->setWindowFlags(Qt::Widget);
   setCentralWidget(m_dummyWindow);
 
@@ -904,7 +838,7 @@ void MainWindow::initView() {
   m_groupViewDock->setAllowedAreas(Qt::DockWidgetAreas(Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea));
 
   m_viewTabs = new GUI::TabWidget(this);
-  m_viewTabs->setTabBarHidden(true);
+  m_viewTabs->setTabBarAutoHide(true);
   m_viewTabs->setDocumentMode(true);
   m_groupView = new GroupView(m_viewTabs);
   Controller::self()->addObserver(m_groupView);
@@ -951,7 +885,6 @@ void MainWindow::initConnections() {
 }
 
 void MainWindow::initFileOpen(bool nofile_) {
-  MARK;
   slotInit();
   // check to see if most recent file should be opened
   bool happyStart = false;
@@ -1005,7 +938,7 @@ void MainWindow::initFileOpen(bool nofile_) {
     text.replace(QLatin1String("$FOOTER$"),
                  i18n("More information can be found in the <a href=\"help:/tellico\">documentation</a>. "
                       "You may also <a href=\"tc:///disable_welcome\">disable this welcome screen</a>."));
-    QString iconPath = KIconLoader::global()->iconPath(QLatin1String("tellico"), -KIconLoader::SizeEnormous);
+    QString iconPath = KIconLoader::global()->iconPath(QStringLiteral("tellico"), -KIconLoader::SizeEnormous);
     if(iconPath.startsWith(QLatin1String(":/"))) {
       iconPath = QStringLiteral("qrc") + iconPath;
     } else {
@@ -1030,7 +963,7 @@ void MainWindow::initFileOpen(bool nofile_) {
 // The options that can be changed in the "Configuration..." dialog
 // are taken care of by the ConfigDialog object.
 void MainWindow::saveOptions() {
-  KConfigGroup config(KSharedConfig::openConfig(), QLatin1String("Main Window Options"));
+  KConfigGroup config(KSharedConfig::openConfig(), QStringLiteral("Main Window Options"));
   saveMainWindowSettings(config);
   config.writeEntry(QStringLiteral("Central Dock State"), m_dummyWindow->saveState());
 
@@ -1038,7 +971,7 @@ void MainWindow::saveOptions() {
   // check any single dock widget, they all get locked together
   Config::setLockLayout(m_groupViewDock->isLocked());
 
-  KConfigGroup filesConfig(KSharedConfig::openConfig(), QLatin1String("Recent Files"));
+  KConfigGroup filesConfig(KSharedConfig::openConfig(), QStringLiteral("Recent Files"));
   m_fileOpenRecent->saveEntries(filesConfig);
   if(!isNewDocument()) {
     Config::setLastOpenFile(Data::Document::self()->URL().url());
@@ -1065,7 +998,7 @@ void MainWindow::saveOptions() {
   }
 
   // this is used in the EntryEditDialog constructor, too
-  KConfigGroup editDialogConfig(KSharedConfig::openConfig(), QLatin1String("Edit Dialog Options"));
+  KConfigGroup editDialogConfig(KSharedConfig::openConfig(), QStringLiteral("Edit Dialog Options"));
   KWindowConfig::saveWindowSize(m_editDialog->windowHandle(), editDialogConfig);
 
   saveCollectionOptions(Data::Document::self()->collection());
@@ -1147,7 +1080,8 @@ void MainWindow::saveCollectionOptions(Tellico::Data::CollPtr coll_) {
     if(m_entryGrouping->currentText() == (QLatin1Char('<') + i18n("People") + QLatin1Char('>'))) {
       groupName = Data::Collection::s_peopleGroupName;
     } else {
-      groupName = Data::Document::self()->collection()->fieldNameByTitle(m_entryGrouping->currentText());
+      auto f = Data::Document::self()->collection()->fieldByTitle(m_entryGrouping->currentText());
+      if(f) groupName = f->name();
     }
     if(coll_->type() != Data::Collection::Base) {
       config.writeEntry("Group By", groupName);
@@ -1186,7 +1120,7 @@ void MainWindow::saveCollectionOptions(Tellico::Data::CollPtr coll_) {
 }
 
 void MainWindow::readOptions() {
-  KConfigGroup mainWindowConfig(KSharedConfig::openConfig(), QLatin1String("Main Window Options"));
+  KConfigGroup mainWindowConfig(KSharedConfig::openConfig(), QStringLiteral("Main Window Options"));
   applyMainWindowSettings(mainWindowConfig);
   m_dummyWindow->restoreState(mainWindowConfig.readEntry(QStringLiteral("Central Dock State"), QByteArray()));
 
@@ -1196,7 +1130,7 @@ void MainWindow::readOptions() {
   connect(toolBar(QStringLiteral("collectionToolBar")), &QToolBar::iconSizeChanged, this, &MainWindow::slotUpdateToolbarIcons);
 
   // initialize the recent file list
-  KConfigGroup filesConfig(KSharedConfig::openConfig(), QLatin1String("Recent Files"));
+  KConfigGroup filesConfig(KSharedConfig::openConfig(), QStringLiteral("Recent Files"));
   m_fileOpenRecent->loadEntries(filesConfig);
 
   // sort by count if column = 1
@@ -1205,6 +1139,7 @@ void MainWindow::readOptions() {
   m_groupView->setSorting(sortOrder, sortRole);
 
   BibtexHandler::s_quoteStyle = Config::useBraces() ? BibtexHandler::BRACES : BibtexHandler::QUOTES;
+  ISBNValidator::s_validateOnly = !Config::formatISBN(); // the validate only is opposite logic
 
   // Don't read any options for the edit dialog here, since it's not yet initialized.
   // Put them in init()
@@ -1216,25 +1151,6 @@ bool MainWindow::querySaveModified() {
   if(Data::Document::self()->isModified()) {
     QString str = i18n("The current file has been modified.\n"
                        "Do you want to save it?");
-#if KWIDGETSADDONS_VERSION < QT_VERSION_CHECK(5, 100, 0)
-    auto want_save = KMessageBox::warningYesNoCancel(this, str, i18n("Unsaved Changes"),
-                                                     KStandardGuiItem::save(), KStandardGuiItem::discard());
-    switch(want_save) {
-      case KMessageBox::Yes:
-        completed = fileSave();
-        break;
-
-      case KMessageBox::No:
-        Data::Document::self()->setModified(false);
-        completed = true;
-        break;
-
-      case KMessageBox::Cancel:
-      default:
-        completed = false;
-        break;
-    }
-#else
     auto want_save = KMessageBox::warningTwoActionsCancel(this, str, i18n("Unsaved Changes"),
                                                           KStandardGuiItem::save(), KStandardGuiItem::discard());
     switch(want_save) {
@@ -1252,7 +1168,6 @@ bool MainWindow::querySaveModified() {
         completed = false;
         break;
     }
-#endif
   }
 
   return completed;
@@ -1289,7 +1204,6 @@ void MainWindow::slotFileNew(int type_) {
       delete m_loanView;
       m_loanView = nullptr;
     }
-    m_viewTabs->setTabBarHidden(true);
     Data::Document::self()->newDocument(type_);
     myLog() << "Creating new collection, type" << CollectionFactory::typeName(type_);
     Kernel::self()->resetHistory();
@@ -1392,7 +1306,6 @@ void MainWindow::openFile(const QString& file_) {
 }
 
 bool MainWindow::openURL(const QUrl& url_) {
-  MARK;
   // try to open document
   GUI::CursorSaver cs(Qt::WaitCursor);
 
@@ -1439,6 +1352,17 @@ bool MainWindow::openURL(const QUrl& url_) {
   return success;
 }
 
+void MainWindow::slotFileClose() {
+  GUI::CursorSaver cs(Qt::WaitCursor);
+  if(!queryClose()) {
+    return;
+  }
+  slotStatusMsg(i18n("Closing ..."));
+  Config::setLastOpenFile(QString());
+  slotFileNew(Data::Collection::Book);
+  StatusBar::self()->clearStatus();
+}
+
 void MainWindow::slotFileSave() {
   fileSave();
 }
@@ -1466,13 +1390,8 @@ bool MainWindow::fileSave() {
       KGuiItem yes(i18n("Save Images Separately"));
       KGuiItem no(i18n("Save Images in File"));
 
-#if KWIDGETSADDONS_VERSION < QT_VERSION_CHECK(5, 100, 0)
-      auto res = KMessageBox::warningYesNo(this, msg, QString() /* caption */, yes, no);
-      if(res == KMessageBox::No) {
-#else
       auto res = KMessageBox::warningTwoActions(this, msg, QString() /* caption */, yes, no);
       if(res == KMessageBox::ButtonCode::SecondaryAction) {
-#endif
         Config::setImageLocation(Config::ImagesInAppDir);
       }
       Config::setAskWriteImagesInFile(false);
@@ -1513,11 +1432,21 @@ bool MainWindow::fileSaveAs() {
   // keyword 'open'
   QString fileClass;
   const QUrl startUrl = KFileWidget::getStartUrl(QUrl(QStringLiteral("kfiledialog:///open")), fileClass);
-  const QUrl url = QFileDialog::getSaveFileUrl(this, i18n("Save As"), startUrl, filter);
+  QUrl url = QFileDialog::getSaveFileUrl(this, i18n("Save As"), startUrl, filter);
 
   if(url.isEmpty()) {
     StatusBar::self()->clearStatus();
     return false;
+  }
+  // always add the file extension, too many reports of users being confused
+  // since the file open dialog defaults to looking for .tc
+  // KFileDialog already has a checkbox so the user could intentional not have one
+  // in that case (which is detected with KDE_FULL_SESSION)
+  const QString fileName = url.fileName();
+  if(!qEnvironmentVariableIsSet("KDE_FULL_SESSION") &&
+     !fileName.isEmpty() && fileName.lastIndexOf(QLatin1Char('.')) == -1) {
+    myLog() << "Adding default file extension (.tc) to save file";
+    url.setPath(url.path() + QLatin1String(".tc"));
   }
   if(url.isLocalFile()) {
     KRecentDirs::add(fileClass, url.adjusted(QUrl::RemoveFilename|QUrl::StripTrailingSlash).path());
@@ -1793,7 +1722,8 @@ void MainWindow::slotUpdateCollectionToolBar(Tellico::Data::CollPtr coll_) {
     if(groupName == Data::Collection::s_peopleGroupName) {
       groupMap.insert(groupName, QLatin1Char('<') + i18n("People") + QLatin1Char('>'));
     } else {
-      groupMap.insert(groupName, coll_->fieldTitleByName(groupName));
+      auto f = coll_->fieldByName(groupName);
+      if(f) groupMap.insert(groupName, f->title());
     }
   }
 
@@ -1823,7 +1753,9 @@ void MainWindow::slotUpdateCollectionToolBar(Tellico::Data::CollPtr coll_) {
 void MainWindow::slotChangeGrouping() {
   const QString title = m_entryGrouping->currentText();
 
-  QString groupName = Data::Document::self()->collection()->fieldNameByTitle(title);
+  auto f = Data::Document::self()->collection()->fieldByTitle(title);
+  QString groupName;
+  if(f) groupName = f->name();
   if(groupName.isEmpty()) {
     if(title == (QLatin1Char('<') + i18n("People") + QLatin1Char('>'))) {
       groupName = Data::Collection::s_peopleGroupName;
@@ -2024,7 +1956,8 @@ void MainWindow::slotFileExport(int format_) {
   slotStatusMsg(i18n("Exporting data..."));
 
   Export::Format format = static_cast<Export::Format>(format_);
-  ExportDialog dlg(format, Data::Document::self()->collection(), this);
+  ExportDialog dlg(format, Data::Document::self()->collection(),
+                   Data::Document::self()->URL(), this);
 
   if(dlg.exec() == QDialog::Rejected) {
     StatusBar::self()->clearStatus();
@@ -2051,6 +1984,13 @@ void MainWindow::slotFileExport(int format_) {
       }
 
       if(url.isValid()) {
+        // same logic as fileSaveAs() to add a file extension when not in plasma
+        const QString fileName = url.fileName();
+        if(!qEnvironmentVariableIsSet("KDE_FULL_SESSION") &&
+           !fileName.isEmpty() && fileName.lastIndexOf(QLatin1Char('.')) == -1) {
+          myLog() << "Adding default file extension to exported file:" << dlg.defaultFileExtension();
+          url.setPath(url.path() + dlg.defaultFileExtension());
+        }
         if(url.isLocalFile()) {
           KRecentDirs::add(fileClass, url.adjusted(QUrl::RemoveFilename|QUrl::StripTrailingSlash).path());
         }
@@ -2227,9 +2167,9 @@ bool MainWindow::importFile(Tellico::Import::Format format_, const QUrl& url_, T
   return !failed; // return true means success
 }
 
-bool MainWindow::exportCollection(Tellico::Export::Format format_, const QUrl& url_, bool filtered_) {
-  if(!url_.isValid()) {
-    myDebug() << "invalid URL:" << url_;
+bool MainWindow::exportCollection(Tellico::Export::Format format_, const QUrl& targetUrl_, bool filtered_) {
+  if(!targetUrl_.isValid()) {
+    myDebug() << "invalid target URL:" << targetUrl_;
     return false;
   }
 
@@ -2251,7 +2191,7 @@ bool MainWindow::exportCollection(Tellico::Export::Format format_, const QUrl& u
   }
 
   return ExportDialog::exportCollection(coll, filtered_ ? Controller::self()->visibleEntries() : coll->entries(),
-                                        format_, url_);
+                                        format_, Data::Document::self()->URL(), targetUrl_);
 }
 
 bool MainWindow::showEntry(Data::ID id) {
@@ -2264,6 +2204,10 @@ bool MainWindow::showEntry(Data::ID id) {
 
 void MainWindow::addFilterView() {
   if(m_filterView) {
+    if(m_viewTabs->indexOf(m_filterView) == -1) {
+      // might have been removed
+      m_viewTabs->insertTab(1, m_filterView, QIcon::fromTheme(QStringLiteral("view-filter")), i18n("Filters"));
+    }
     return;
   }
 
@@ -2288,6 +2232,10 @@ void MainWindow::addFilterView() {
 
 void MainWindow::addLoanView() {
   if(m_loanView) {
+    if(m_viewTabs->indexOf(m_loanView) == -1) {
+      // might have been removed
+      m_viewTabs->insertTab(2, m_loanView, QIcon::fromTheme(QStringLiteral("kaddressbook")), i18n("Loans"));
+    }
     return;
   }
 
@@ -2339,11 +2287,8 @@ void MainWindow::slotUpdateToolbarIcons() {
 
 void MainWindow::slotGroupLabelActivated() {
   // need entry grouping combo id
-#if (QT_VERSION < QT_VERSION_CHECK(6, 0, 0))
-  for(auto obj : m_entryGrouping->associatedWidgets()) {
-#else
-  for(auto obj : m_entryGrouping->associatedObjects()) {
-#endif
+  const auto objList = m_entryGrouping->associatedObjects();
+  for(auto obj : objList) {
     if(auto widget = ::qobject_cast<KToolBar*>(obj)) {
       auto container = m_entryGrouping->requestWidget(widget);
       auto combo = ::qobject_cast<QComboBox*>(container); //krazy:exclude=qclasses
@@ -2412,12 +2357,9 @@ void MainWindow::updateCollectionActions() {
 void MainWindow::updateEntrySources() {
   const QString actionListName = QStringLiteral("update_entry_actions");
   unplugActionList(actionListName);
-  for(auto action : m_fetchActions) {
-#if (QT_VERSION < QT_VERSION_CHECK(6, 0, 0))
-    for(auto obj : action->associatedWidgets()) {
-#else
-    for(auto obj : action->associatedObjects()) {
-#endif
+  for(auto action : std::as_const(m_fetchActions)) {
+    const auto objList = action->associatedObjects();
+    for(auto obj : objList) {
       if(auto widget = ::qobject_cast<QWidget*>(obj)) {
         widget->removeAction(action);
       }
@@ -2445,6 +2387,7 @@ void MainWindow::importFile(Tellico::Import::Format format_, const QList<QUrl>& 
   QList<QUrl> urls = urls_;
   // update as DropHandler and Importer classes are updated
   if(urls_.count() > 1 &&
+     format_ != Import::EBook &&
      format_ != Import::Bibtex &&
      format_ != Import::RIS &&
      format_ != Import::CIW &&
@@ -2473,7 +2416,7 @@ void MainWindow::importFile(Tellico::Import::Format format_, const QList<QUrl>& 
       }
       return;
     }
-    importCollection(coll, dlg.action());
+    importCollection(coll, dlg.action(), dlg.options());
   }
 }
 
@@ -2487,7 +2430,9 @@ void MainWindow::importText(Tellico::Import::Format format_, const QString& text
   }
 }
 
-bool MainWindow::importCollection(Tellico::Data::CollPtr coll_, Tellico::Import::Action action_) {
+bool MainWindow::importCollection(Tellico::Data::CollPtr coll_,
+                                  Tellico::Import::Action action_,
+                                  Tellico::CollectionMergeOptions options_) {
   bool failed = false;
   switch(action_) {
     case Import::Append:
@@ -2496,7 +2441,7 @@ bool MainWindow::importCollection(Tellico::Data::CollPtr coll_, Tellico::Import:
         Data::CollPtr c = Data::Document::self()->collection();
         if(c->type() == coll_->type()
           || (c->type() == Data::Collection::Bibtex && coll_->type() == Data::Collection::Book)) {
-          Kernel::self()->appendCollection(coll_);
+          Kernel::self()->appendCollection(coll_, options_);
           slotEnableModifiedActions(true);
         } else {
           Kernel::self()->sorry(TC_I18N1(errorAppendType));
@@ -2511,7 +2456,7 @@ bool MainWindow::importCollection(Tellico::Data::CollPtr coll_, Tellico::Import:
         Data::CollPtr c = Data::Document::self()->collection();
         if(c->type() == coll_->type()
           || (c->type() == Data::Collection::Bibtex && coll_->type() == Data::Collection::Book)) {
-          Kernel::self()->mergeCollection(coll_);
+          Kernel::self()->mergeCollection(coll_, options_);
           slotEnableModifiedActions(true);
         } else {
           Kernel::self()->sorry(TC_I18N1(errorMergeType));
@@ -2541,11 +2486,7 @@ void MainWindow::slotURLAction(const QUrl& url_) {
     m_entryView->showText(QString());
     return; // done
   }
-#if (QT_VERSION < QT_VERSION_CHECK(6, 0, 0))
-  QAction* action = this->action(actionName.toLatin1().constData());
-#else
   QAction* action = this->action(actionName);
-#endif
   if(action) {
     action->activate(QAction::Trigger);
   } else {
@@ -2594,28 +2535,37 @@ void MainWindow::guiFactoryReset() {
   guiFactory()->reset();
   guiFactory()->addClient(this);
 
+  // have to re-do this since the reset wiped out all the dynamic menus
+  plugActionList(QStringLiteral("update_entry_actions"), m_fetchActions);
+  plugCollectionTemplateActions();
+}
+
+void MainWindow::plugCollectionTemplateActions() {
   // set up custom actions for collection templates, have to do this AFTER createGUI() or factory() reset
   const QString actionListName = QStringLiteral("collection_template_list");
   unplugActionList(actionListName);
-  QSignalMapper* collectionTemplateMapper = new QSignalMapper(this);
-#if (QT_VERSION < QT_VERSION_CHECK(5, 15, 0))
-  void (QSignalMapper::* mappedString)(QString) = &QSignalMapper::mapped;
-  connect(collectionTemplateMapper, mappedString, this, &MainWindow::slotFileNewByTemplate);
-#else
-  connect(collectionTemplateMapper, &QSignalMapper::mappedString, this, &MainWindow::slotFileNewByTemplate);
-#endif
 
-  void (QAction::* triggeredBool)(bool) = &QAction::triggered;
-  void (QSignalMapper::* mapVoid)() = &QSignalMapper::map;
-  QList<QAction*> coll_actions;
+  for(QAction* action : std::as_const(m_collectionTemplateActions)) {
+    const auto objList = action->associatedObjects();
+    for(QObject* obj : objList) {
+      if(auto widget = qobject_cast<QWidget*>(obj)) {
+        widget->removeAction(action);
+      }
+    }
+  }
+  qDeleteAll(m_collectionTemplateActions);
+  m_collectionTemplateActions.clear();
+
   const QStringList customCollections = Tellico::locateAllFiles(QStringLiteral("tellico/collection-templates/*.tc"));
-  if(!customCollections.isEmpty()) {
+  if(customCollections.isEmpty()) {
+    return; // nothing to do
+  } else {
     m_newCollectionMenu->addSeparator();
   }
+
   foreach(const QString& collectionFile, customCollections) {
     QFileInfo info(collectionFile);
     auto action = new QAction(info.completeBaseName(), actionCollection());
-    connect(action, triggeredBool, collectionTemplateMapper, mapVoid);
     const QString specFile = info.canonicalPath() + QDir::separator() + info.completeBaseName() + QLatin1String(".spec");
     if(QFileInfo::exists(specFile)) {
       KConfig config(specFile, KConfig::SimpleConfig);
@@ -2628,11 +2578,11 @@ void MainWindow::guiFactoryReset() {
       action->setText(info.completeBaseName());
       action->setIcon(QIcon::fromTheme(QStringLiteral("document-new")));
     }
-    collectionTemplateMapper->setMapping(action, collectionFile);
-    coll_actions.append(action);
+    connect(action, &QAction::triggered, this, [this, collectionFile]() { slotFileNewByTemplate(collectionFile); });
+    m_collectionTemplateActions.append(action);
     m_newCollectionMenu->addAction(action);
   }
-  plugActionList(actionListName, coll_actions);
+  plugActionList(actionListName, m_collectionTemplateActions);
 }
 
 void MainWindow::showLog() {

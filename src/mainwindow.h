@@ -169,6 +169,11 @@ public Q_SLOTS:
    */
   void slotFileOpenRecent(const QUrl& url);
   /**
+   * Closes the current document, creates a new book collection
+   * and clears the "last open file" setting
+   */
+  void slotFileClose();
+  /**
    * Saves the document
    */
   void slotFileSave();
@@ -463,9 +468,12 @@ private Q_SLOTS:
   void showLog();
 
 private:
+  void plugCollectionTemplateActions();
   void importFile(Import::Format format, const QList<QUrl>& kurls);
   void importText(Import::Format format, const QString& text);
-  bool importCollection(Data::CollPtr coll, Import::Action action);
+  bool importCollection(Data::CollPtr coll,
+                        Import::Action action,
+                        CollectionMergeOptions options = {});
 
   // the reason that I have to keep pointers to all these
   // is because they get plugged into menus later in Controller
@@ -514,6 +522,7 @@ private:
   PrintHandler* m_printHandler;
 
   QList<QAction*> m_fetchActions;
+  QList<QAction*> m_collectionTemplateActions;
 
   // keep track of the number of queued filter updates
   uint m_queuedFilters;

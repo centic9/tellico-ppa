@@ -37,6 +37,7 @@
 #include <QGridLayout>
 #include <QLabel>
 #include <QChartView>
+#include <QTimer>
 
 namespace {
   static const int MAX_GROUP_VALUES = 5;
@@ -44,9 +45,6 @@ namespace {
   static const int NUM_CHART_COLUMNS = 2;
 }
 
-#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
-using namespace QtCharts;
-#endif
 using Tellico::GroupSummaryWidget;
 using Tellico::GroupSummaryReport;
 
@@ -104,9 +102,9 @@ void GroupSummaryWidget::addChart(Tellico::Data::FieldPtr field_) {
       ++numGroups; // bump the limit to account for the "Empty" group showing up
       continue;
     }
-    if(group->fieldName() == QStringLiteral("rating")) {
+    if(group->fieldName() == QLatin1StringView("rating")) {
       const int rating = qBound(0, group->groupName().toInt(), 10);
-      groupNames << QString::fromUtf8("⭐").repeated(rating);
+      groupNames << QStringLiteral("⭐").repeated(rating);
     } else {
       groupNames << group->groupName();
     }

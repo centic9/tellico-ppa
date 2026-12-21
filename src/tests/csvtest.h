@@ -32,13 +32,15 @@ Q_OBJECT
 
 private Q_SLOTS:
   void initTestCase();
-  void cleanupTestCase();
+  void init();
 
   void testTokens();
   void testTokens_data();
   void testEntry();
   void testImportBook();
+  void testImportImage();
   void testBug386483();
+  void testDateFormat();
 };
 
 #endif

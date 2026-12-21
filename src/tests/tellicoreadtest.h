@@ -40,6 +40,8 @@ private Q_SLOTS:
   void testBookCollection();
   void testEntries();
   void testEntries_data();
+  void testExtendChoiceValues();
+  void testExtendChoiceValues_data();
   void testCoinCollection();
   void testBibtexCollection();
   void testTableData();
@@ -63,9 +65,12 @@ private Q_SLOTS:
   void testEmptyFirstTableRow();
   void testBug443845();
   void testEmoji();
+  void testExportEntryOrder();
   void testXmlWithJunk();
+  void testTruncatedDocument();
   void testRemote();
   void testImageLocation();
+  void testSmallFile();
 
 private:
   QList<Tellico::Data::CollPtr> m_collections;

@@ -45,8 +45,8 @@ public:
   ~PreviewDialog();
 
   void setXSLTFile(const QString& file);
-  void setXSLTOptions(int collectionType, StyleOptions options);
-  void showEntry(Data::EntryPtr entry);
+  void setXSLTOptions(StyleOptions options);
+  void showPreview(Data::CollPtr coll);
 
 private:
   QTemporaryDir* m_tempDir;

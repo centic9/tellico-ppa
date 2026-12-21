@@ -55,6 +55,7 @@
 #include <KAcceleratorManager>
 #include <KSeparator>
 #include <KConfig>
+#include <KCountryFlagEmojiIconEngine>
 
 #include <QSpinBox>
 #include <QFile>
@@ -130,7 +131,7 @@ QString Z3950Fetcher::source() const {
   return m_name.isEmpty() ? defaultName() : m_name;
 }
 
-// No UPC or Raw for now.
+// No UPC for now
 bool Z3950Fetcher::canSearch(Fetch::FetchKey k) const {
   return k == Title || k == Person || k == ISBN || k == Keyword || k == LCCN;
 }
@@ -300,7 +301,7 @@ void Z3950Fetcher::stop() {
     m_conn->abort();
     m_conn->wait(1000);
   }
-  emit signalDone(this);
+  Q_EMIT signalDone(this);
 }
 
 bool Z3950Fetcher::initMARC21Handler() {
@@ -488,7 +489,7 @@ void Z3950Fetcher::handleResult(const QString& result_) {
   foreach(Data::EntryPtr entry, entries) {
     FetchResult* r = new FetchResult(this, entry);
     m_entries.insert(r->uid, entry);
-    emit signalResultFound(r);
+    Q_EMIT signalResultFound(r);
   }
 }
 
@@ -782,11 +783,11 @@ void Z3950Fetcher::ConfigWidget::saveConfigHook(KConfigGroup& config_) {
 void Z3950Fetcher::ConfigWidget::slotTogglePreset(bool on) {
   m_serverCombo->setEnabled(on);
   if(on) {
-    emit signalName(m_serverCombo->currentText());
+    Q_EMIT signalName(m_serverCombo->currentText());
   }
   m_hostEdit->setEnabled(!on);
   if(!on && !m_hostEdit->text().isEmpty()) {
-    emit signalName(m_hostEdit->text());
+    Q_EMIT signalName(m_hostEdit->text());
   }
   m_portSpinBox->setEnabled(!on);
   m_databaseEdit->setEnabled(!on);
@@ -796,12 +797,12 @@ void Z3950Fetcher::ConfigWidget::slotTogglePreset(bool on) {
   m_charSetCombo2->setEnabled(!on);
   m_syntaxCombo->setEnabled(!on);
   if(on) {
-    emit signalName(m_serverCombo->currentText());
+    Q_EMIT signalName(m_serverCombo->currentText());
   }
 }
 
 void Z3950Fetcher::ConfigWidget::slotPresetChanged() {
-  emit signalName(m_serverCombo->currentText());
+  Q_EMIT signalName(m_serverCombo->currentText());
 }
 
 void Z3950Fetcher::ConfigWidget::loadPresets(const QString& current_) {
@@ -844,12 +845,8 @@ void Z3950Fetcher::ConfigWidget::loadPresets(const QString& current_) {
       if(it != flags.constEnd()) {
         icon = it.value();
       } else {
-        const QString flag = QStandardPaths::locate(QStandardPaths::GenericDataLocation,
-                                                    QStringLiteral("kf5/locale/countries/%1/flag.png").arg(country));
-        if (!flag.isEmpty()) {
-          icon = QIcon(flag);
-          flags.insert(country, icon);
-        }
+        icon = QIcon(new KCountryFlagEmojiIconEngine(country));
+        flags.insert(country, icon);
       }
     }
     m_serverCombo->addItem(icon, name, group);

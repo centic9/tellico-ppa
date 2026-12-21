@@ -48,11 +48,8 @@
 #include <QTest>
 #include <QNetworkInterface>
 #include <QDate>
-#if (QT_VERSION < QT_VERSION_CHECK(6, 0, 0))
-#include <QTextCodec>
-#else
+#include <QDomDocument>
 #include <QStringEncoder>
-#endif
 #include <QStandardPaths>
 #include <QLoggingCategory>
 #include <QSignalSpy>
@@ -153,6 +150,50 @@ void TellicoReadTest::testEntries_data() {
   QTest::newRow("comments") << QSL("comments");
 }
 
+void TellicoReadTest::testExtendChoiceValues() {
+  QFETCH(bool, extend);
+
+  const QString xml = QSL(R"(<?xml version="1.0" encoding="UTF-8"?>
+    <tellico xmlns="http://periapsis.org/tellico/" syntaxVersion="11">
+     <collection title="Test" type="2">
+      <fields>
+       <field name="condition" type="3" flags="0" allowed="Good;Fair"/>
+      </fields>
+      <entry id="1">
+       <condition>New</condition>
+      </entry>
+     </collection>
+    </tellico>
+  )");
+
+  Tellico::Import::TellicoImporter importer(xml);
+  if(extend) {
+    importer.setOptions(importer.options() | Tellico::Import::ImportExtendAllowed);
+  }
+
+  auto coll = importer.collection();
+  QVERIFY(coll);
+  QCOMPARE(coll->entryCount(), 1);
+
+  auto field = coll->fieldByName(QSL("condition"));
+  QVERIFY(field);
+  QCOMPARE(field->type(), Tellico::Data::Field::Choice);
+
+  auto entry = coll->entries().first();
+  QCOMPARE(entry->field(QSL("condition")),
+           extend ? QSL("New") : QString());
+
+  QCOMPARE(field->allowed().contains(QSL("New")), extend);
+  QCOMPARE(field->allowed().size(), extend ? 3 : 2);
+}
+
+void TellicoReadTest::testExtendChoiceValues_data() {
+  QTest::addColumn<bool>("extend");
+
+  QTest::newRow("disabled") << false;
+  QTest::newRow("enabled") << true;
+}
+
 void TellicoReadTest::testCoinCollection() {
   QUrl url = QUrl::fromLocalFile(QFINDTESTDATA("data/coins-format9.tc"));
 
@@ -201,7 +242,7 @@ void TellicoReadTest::testBibtexCollection() {
   auto filter1 = filterList.front();
   QCOMPARE(filter1->name(), QStringLiteral("1990"));
 
-  Tellico::Export::TellicoXMLExporter exporter(coll);
+  Tellico::Export::TellicoXMLExporter exporter(coll, url);
   exporter.setEntries(coll->entries());
   exporter.setOptions(exporter.options() | Tellico::Export::ExportComplete);
   Tellico::Import::TellicoImporter importer2(exporter.text());
@@ -251,7 +292,7 @@ void TellicoReadTest::testTableData() {
   QVERIFY(coll);
   QCOMPARE(coll->entryCount(), 3);
 
-  Tellico::Export::TellicoXMLExporter exporter(coll);
+  Tellico::Export::TellicoXMLExporter exporter(coll, url);
   exporter.setEntries(coll->entries());
   Tellico::Import::TellicoImporter importer2(exporter.text());
   Tellico::Data::CollPtr coll2 = importer2.collection();
@@ -372,8 +413,7 @@ void TellicoReadTest::testLocalImageLink() {
   QVERIFY(!Tellico::ImageFactory::self()->hasImageInMemory(imageId));
   QVERIFY(!Tellico::ImageFactory::self()->hasImageInfo(imageId));
 
-  QUrl url = QUrl::fromLocalFile(QFINDTESTDATA("/data/image_link_test.xml"));
-  QFile f(url.toLocalFile());
+  QFile f(QFINDTESTDATA("/data/image_link_test.xml"));
   QVERIFY(f.exists());
   QVERIFY(f.open(QIODevice::ReadOnly | QIODevice::Text));
 
@@ -395,7 +435,7 @@ void TellicoReadTest::testLocalImageLink() {
   QVERIFY(!Tellico::ImageFactory::self()->hasImageInMemory(imageId));
   QVERIFY( Tellico::ImageFactory::self()->hasImageInfo(imageId));
 
-  QSignalSpy spy(Tellico::ImageFactory::self(), &Tellico::ImageFactory::imageAvailable);
+  QSignalSpy spy(Tellico::ImageFactory::self(), &Tellico::ImageFactory::imageRequestFinished);
   Tellico::ImageFactory::self()->requestImageById(imageId);
   QVERIFY(spy.wait(2000));
 
@@ -476,7 +516,7 @@ void TellicoReadTest::testRemoteImageLink() {
   QVERIFY(!Tellico::ImageFactory::self()->hasImageInMemory(imageId));
   QVERIFY( Tellico::ImageFactory::self()->hasImageInfo(imageId));
 
-  QSignalSpy spy(Tellico::ImageFactory::self(), &Tellico::ImageFactory::imageAvailable);
+  QSignalSpy spy(Tellico::ImageFactory::self(), &Tellico::ImageFactory::imageRequestFinished);
   Tellico::ImageFactory::self()->requestImageById(imageId);
   QVERIFY(spy.wait(2000));
 
@@ -508,7 +548,7 @@ void TellicoReadTest::testDataImage() {
   QString fileText = in.readAll();
   // replace %COVER% with image file location
   fileText.replace(QSL("%COVER%"),
-                   QString::fromUtf8("data:image/png;base64,") +
+                   QLatin1String("data:image/png;base64,") +
                    QLatin1String(imgData));
 
   Tellico::Import::TellicoImporter importer(fileText);
@@ -555,18 +595,11 @@ void TellicoReadTest::testXMLHandler_data() {
   QTest::newRow("LATIN1") << QByteArray("<?xml version=\"1.0\" encoding=\"LATIN1\"?>\n<x>value</x>")
                           << QStringLiteral("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<x>value</x>") << true;
 
-  QString usa = QString::fromUtf8("США");
-#if (QT_VERSION < QT_VERSION_CHECK(6, 0, 0))
-  QTextCodec* cp1251 = QTextCodec::codecForName("cp1251");
-  QByteArray usaBytes = QByteArray("<?xml version=\"1.0\" encoding=\"cp1251\"?>\n<x>")
-                      + cp1251->fromUnicode(usa)
-                      + QByteArray("</x>");
-#else
+  QString usa = QStringLiteral("США");
   QStringEncoder toCp1251("cp1251");
   QByteArray usaBytes = QByteArray("<?xml version=\"1.0\" encoding=\"cp1251\"?>\n<x>")
                       + QByteArray(toCp1251(usa))
                       + QByteArray("</x>");
-#endif
   QString usaString = QStringLiteral("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<x>")
                     + usa
                     + QStringLiteral("</x>");
@@ -597,6 +630,9 @@ void TellicoReadTest::testXmlName_data() {
   QTest::newRow("Svět")   << true  << QSL("Svět")   << QSL("Svět");
   QTest::newRow("<test>") << false << QSL("<test>") << QSL("test");
   QTest::newRow("is-€:")  << false << QSL("is-€:")  << QSL("is-");
+  // libxml2 leniently allows emoji XML names but QXmlStreamReader considers them not well-formed
+  QTest::newRow("😭:")    << false << QSL("😭:")     << QString(); // has to start with specific charcters
+  QTest::newRow("a😭:")   << false << QSL("a😭:")    << QSL("a");
 }
 
 void TellicoReadTest::testRecoverXmlName() {
@@ -631,6 +667,20 @@ void TellicoReadTest::testBug418067() {
   QVERIFY(coll);
   QVERIFY(coll->hasField(QSL("lc-no.")));
   QVERIFY(coll->hasField(QSL("mein-wunschpreis-")));
+  Tellico::Data::FieldPtr field = coll->fieldByName(QStringLiteral("mein-wunschpreis-"));
+  QVERIFY(field);
+  QCOMPARE(field->title(), QStringLiteral("mein Wunschpreis (€):"));
+
+  // https://bugs.kde.org/show_bug.cgi?id=521148
+  // this is a file with a bad field name, created prior to 4.2.1
+  url = QUrl::fromLocalFile(QFINDTESTDATA(QSL("data/bug521148.xml")));
+
+  Tellico::Import::TellicoImporter importer2(url);
+  Tellico::Data::CollPtr coll2 = importer2.collection();
+  QVERIFY(coll2);
+  Tellico::Data::FieldPtr field2 = coll2->fieldByName(QStringLiteral("test-"));
+  QVERIFY(field2);
+  QCOMPARE(field2->title(), QStringLiteral("test 😭"));
 }
 
 void TellicoReadTest::testNoCreationDate() {
@@ -679,9 +729,9 @@ void TellicoReadTest::testRelativeLink() {
   QVERIFY(handler.isValid());
 
   Tellico::Data::Document::self()->setURL(url); // set the base url
-  QUrl expected = url.resolved(QUrl(QLatin1String("collectorz/image.png")));
+  QUrl expected = url.resolved(QUrl(QStringLiteral("collectorz/image.png")));
 
-  Tellico::Export::TellicoXMLExporter exp(coll);
+  Tellico::Export::TellicoXMLExporter exp(coll, url);
   exp.setEntries(coll->entries());
   exp.setURL(url);
   QString output = handler.applyStylesheet(exp.text());
@@ -707,7 +757,7 @@ void TellicoReadTest::testEmptyFirstTableRow() {
   const QStringList rows = Tellico::FieldFormat::splitTable(entry->field(QSL("table")));
   QCOMPARE(rows.count(), 2);
 
-  Tellico::Export::TellicoXMLExporter exporter(coll);
+  Tellico::Export::TellicoXMLExporter exporter(coll, url);
   exporter.setEntries(coll->entries());
   Tellico::Import::TellicoImporter importer2(exporter.text());
   Tellico::Data::CollPtr coll2 = importer2.collection();
@@ -728,7 +778,7 @@ void TellicoReadTest::testBug443845() {
   Tellico::Data::EntryPtr entry1(new Tellico::Data::Entry(coll));
   entry1->setField(QStringLiteral("title"), badTitle);
   coll->addEntries(entry1);
-  Tellico::Export::TellicoXMLExporter exporter(coll);
+  Tellico::Export::TellicoXMLExporter exporter(coll, QUrl());
   exporter.setEntries(coll->entries());
   // exported XML should not contain the illegal control character
   QVERIFY(!exporter.text().contains(QChar(0x0C)));
@@ -746,7 +796,7 @@ void TellicoReadTest::testBug443845() {
 
 void TellicoReadTest::testEmoji() {
   // https://www.fileformat.info/info/unicode/char/1f3e1/index.htm
-  QString textWithEmoji = QString::fromUtf8("Title 🏡️");
+  const QString textWithEmoji = QStringLiteral("Title 🏡️");
   // stripping control codes should not affect the emoji
   QCOMPARE(Tellico::removeControlCodes(textWithEmoji), textWithEmoji);
 
@@ -759,7 +809,7 @@ void TellicoReadTest::testEmoji() {
   entry1->setField(QStringLiteral("title"), textWithEmoji);
   QCOMPARE(entry1->title(), textWithEmoji);
   coll->addEntries(entry1);
-  Tellico::Export::TellicoXMLExporter exporter(coll);
+  Tellico::Export::TellicoXMLExporter exporter(coll, QUrl());
   exporter.setEntries(coll->entries());
 
   Tellico::Import::TellicoImporter importer(exporter.text());
@@ -773,6 +823,38 @@ void TellicoReadTest::testEmoji() {
   Tellico::Data::EntryPtr entry2 = coll2->entries().at(0);
   QVERIFY(entry2);
   QCOMPARE(entry2->title(), textWithEmoji);
+}
+
+void TellicoReadTest::testExportEntryOrder() {
+  Tellico::Data::CollPtr coll(new Tellico::Data::Collection(true));
+  const QStringList original{QSL("B2"), QSL("A1"), QSL("B1")};
+  for(const auto& title : original) {
+    Tellico::Data::EntryPtr entry(new Tellico::Data::Entry(coll));
+    entry->setField(QSL("title"), title);
+    coll->addEntries(entry);
+  }
+
+  Tellico::Export::TellicoXMLExporter exporter(coll, QUrl());
+  exporter.setEntries(coll->entries());
+
+  const auto exportedTitles = [&exporter]() {
+    QStringList titles;
+    const auto document = exporter.exportXML();
+    const auto entries = document.elementsByTagName(QSL("entry"));
+    for(int i = 0; i < entries.size(); ++i) {
+      titles << entries.at(i).firstChildElement(QSL("title")).text();
+    }
+    return titles;
+  };
+
+  QCOMPARE(exportedTitles(), original);
+  exporter.setEntryComparator([](const auto& left, const auto& right) {
+    return left->title().at(0) < right->title().at(0);
+  });
+  QCOMPARE(exportedTitles(), (QStringList{QSL("A1"), QSL("B2"), QSL("B1")}));
+
+  exporter.setEntryComparator({});
+  QCOMPARE(exportedTitles(), original);
 }
 
 void TellicoReadTest::testXmlWithJunk() {
@@ -793,30 +875,28 @@ void TellicoReadTest::testXmlWithJunk() {
   QVERIFY(!coll2);
 }
 
+void TellicoReadTest::testTruncatedDocument() {
+  const QString xml = QSL(R"(<?xml version="1.0" encoding="UTF-8"?>
+<tellico xmlns="http://periapsis.org/tellico/" syntaxVersion="11">
+ <collection title="Test" type="2">
+  <fields><field name="_default"/></fields>
+  <entry id="1"><title>Complete Entry</title></entry>
+ </collection>
+)");
+
+  // The collection itself is complete, but the document root is not. The
+  // importer must reject this rather than returning a partially read collection.
+  Tellico::Import::TellicoImporter importer(xml);
+  QVERIFY(!importer.collection());
+}
+
 void TellicoReadTest::testRemote() {
+  if(!hasNetwork()) QSKIP("This test requires network access", SkipSingle);
+
   Tellico::Config::setImageLocation(Tellico::Config::ImagesInLocalDir);
-  QString tempDirName;
-  QTemporaryDir tempDir;
-  QVERIFY(tempDir.isValid());
-  tempDir.setAutoRemove(true);
-  tempDirName = tempDir.path();
-  QString image = QLatin1String("17b54b2a742c6d342a75f122d615a793.jpeg");
-  QString fileName = tempDirName +      QLatin1String("/with-local-image.tc");
-  QString imageDirName = tempDirName +  QLatin1String("/with-local-image_files/");
-  QString imageFileName = imageDirName + image;
-
-  // copy a collection file that includes an image into the temporary directory
-  QVERIFY(QDir().mkdir(imageDirName));
-  QVERIFY(QFile::copy(QFINDTESTDATA("data/with-local-image.tc"),
-                      fileName));
-  QVERIFY(QFile::copy(QFINDTESTDATA(QLatin1String("data/with-local-image_files/") + image),
-                      imageFileName));
-
-  QUrl localUrl = QUrl::fromLocalFile(fileName);
-  QUrl remoteUrl(QLatin1String("fish://localhost/") + fileName);
-
-  // use the localUrl since the CI doesn't support fish protocol
-  Tellico::Data::Document::self()->openDocument(localUrl);
+  const QString image = QStringLiteral("17b54b2a742c6d342a75f122d615a793.jpeg");
+  const QUrl remoteUrl(QStringLiteral("https://tellico-project.org/wp-content/uploads/with-local-image.tc"));
+  Tellico::Data::Document::self()->openDocument(remoteUrl);
 
   // Document has a 500 msec timer to load images
   qApp->processEvents();
@@ -828,7 +908,7 @@ void TellicoReadTest::testRemote() {
   QVERIFY(!coll->entries().isEmpty());
   auto entry = coll->entries().front();
   QVERIFY(entry);
-  auto cover = entry->field(QLatin1String("cover"));
+  auto cover = entry->field(QStringLiteral("cover"));
   QVERIFY(!cover.isEmpty());
   QCOMPARE(cover, image);
   QVERIFY(!Tellico::ImageFactory::self()->hasImageInMemory(image));
@@ -836,10 +916,6 @@ void TellicoReadTest::testRemote() {
 
   const Tellico::Data::Image& img = Tellico::ImageFactory::imageById(image);
   QVERIFY(!img.isNull());
-
-  QVERIFY(QFile::exists(imageFileName));
-  Tellico::ImageFactory::removeImage(image, true);
-  QVERIFY(!QFile::exists(imageFileName));
 }
 
 void TellicoReadTest::testImageLocation() {
@@ -848,7 +924,7 @@ void TellicoReadTest::testImageLocation() {
 
   Tellico::Config::setImageLocation(Tellico::Config::ImagesInFile);
   const QString fileName = QFINDTESTDATA("data/with-local-image.tc");
-  const QString image = QLatin1String("17b54b2a742c6d342a75f122d615a793.jpeg");
+  const QString image = QStringLiteral("17b54b2a742c6d342a75f122d615a793.jpeg");
 
   Tellico::Data::Document::self()->openDocument(QUrl::fromLocalFile(fileName));
   Tellico::Data::CollPtr coll = Tellico::Data::Document::self()->collection();
@@ -856,13 +932,13 @@ void TellicoReadTest::testImageLocation() {
   QVERIFY(!coll->entries().isEmpty());
   auto entry = coll->entries().front();
   QVERIFY(entry);
-  auto cover = entry->field(QLatin1String("cover"));
+  auto cover = entry->field(QStringLiteral("cover"));
   QVERIFY(!cover.isEmpty());
   QCOMPARE(cover, image);
   QVERIFY(!Tellico::ImageFactory::self()->hasImageInMemory(image));
   QVERIFY(Tellico::ImageFactory::self()->hasImageInfo(image));
 
-  QSignalSpy spy(Tellico::ImageFactory::self(), &Tellico::ImageFactory::imageAvailable);
+  QSignalSpy spy(Tellico::ImageFactory::self(), &Tellico::ImageFactory::imageRequestFinished);
   Tellico::ImageFactory::self()->requestImageById(image);
   QVERIFY(spy.wait(2000));
 
@@ -870,4 +946,11 @@ void TellicoReadTest::testImageLocation() {
   QVERIFY(Tellico::ImageFactory::self()->hasImageInMemory(image));
   const Tellico::Data::Image& img = Tellico::ImageFactory::imageById(image);
   QVERIFY(!img.isNull());
+}
+
+void TellicoReadTest::testSmallFile() {
+  QUrl u = QUrl::fromLocalFile(QFINDTESTDATA("data/truncated.xml"));
+  Tellico::Import::TellicoImporter importer(u);
+  Tellico::Data::CollPtr coll = importer.collection();
+  QVERIFY(!coll);
 }

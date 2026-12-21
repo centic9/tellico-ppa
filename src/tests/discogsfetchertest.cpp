@@ -38,8 +38,7 @@
 
 QTEST_GUILESS_MAIN( DiscogsFetcherTest )
 
-DiscogsFetcherTest::DiscogsFetcherTest() : AbstractFetcherTest()
-    , m_needToWait(false) {
+DiscogsFetcherTest::DiscogsFetcherTest() : AbstractFetcherTest() {
 }
 
 void DiscogsFetcherTest::initTestCase() {
@@ -48,10 +47,6 @@ void DiscogsFetcherTest::initTestCase() {
   if(m_hasConfigFile) {
     m_config = KSharedConfig::openConfig(QFINDTESTDATA("tellicotest_private.config"), KConfig::SimpleConfig);
   }
-}
-
-void DiscogsFetcherTest::cleanup() {
-  m_needToWait = true;
 }
 
 void DiscogsFetcherTest::testTitle() {
@@ -67,7 +62,7 @@ void DiscogsFetcherTest::testTitle() {
   fetcher->readConfig(cg);
   QVERIFY(fetcher->canSearch(request.key()));
 
-  Tellico::Data::EntryList results = DO_FETCH(fetcher, request);
+  Tellico::Data::EntryList results = DO_FETCH1(fetcher, request, 10);
 
   QVERIFY(results.size() > 0);
   Tellico::Data::EntryPtr entry;  //  results can be randomly ordered, loop until we find the one we want
@@ -86,18 +81,16 @@ void DiscogsFetcherTest::testTitle() {
   QVERIFY(!entry->field(QStringLiteral("artist")).isEmpty());
   QVERIFY(!entry->field(QStringLiteral("label")).isEmpty());
   QVERIFY(!entry->field(QStringLiteral("genre")).isEmpty());
-  QVERIFY(!entry->field(QStringLiteral("year")).isEmpty());
+//  QVERIFY(!entry->field(QStringLiteral("year")).isEmpty());
   QVERIFY(!entry->field(QStringLiteral("track")).isEmpty());
 
   QVERIFY(!entry->field(QStringLiteral("cover")).isEmpty());
-  const Tellico::Data::Image& img = Tellico::ImageFactory::imageById(entry->field(QStringLiteral("cover")));
+  const auto cover = entry->field(QStringLiteral("cover"));
+  const Tellico::Data::Image& img = Tellico::ImageFactory::imageById(cover);
   QVERIFY(!img.isNull());
 }
 
 void DiscogsFetcherTest::testPerson() {
-  // the total test case ends up exceeding the throttle limit so pause for a second
-  if(m_needToWait) QTest::qWait(5000);
-
   QString groupName = QStringLiteral("Discogs");
   if(!m_hasConfigFile || !m_config->hasGroup(groupName)) {
     QSKIP("This test requires a config file with Discogs settings.", SkipAll);
@@ -121,14 +114,12 @@ void DiscogsFetcherTest::testPerson() {
   QVERIFY(!entry->field(QStringLiteral("label")).isEmpty());
 
   QVERIFY(!entry->field(QStringLiteral("cover")).isEmpty());
-  const Tellico::Data::Image& img = Tellico::ImageFactory::imageById(entry->field(QStringLiteral("cover")));
+  const auto cover = entry->field(QStringLiteral("cover"));
+  const Tellico::Data::Image& img = Tellico::ImageFactory::imageById(cover);
   QVERIFY(!img.isNull());
 }
 
 void DiscogsFetcherTest::testKeyword() {
-  // the total test case ends up exceeding the throttle limit so pause for a second
-  if(m_needToWait) QTest::qWait(5000);
-
   QString groupName = QStringLiteral("Discogs");
   if(!m_hasConfigFile || !m_config->hasGroup(groupName)) {
     QSKIP("This test requires a config file with Discogs settings.", SkipAll);
@@ -153,14 +144,12 @@ void DiscogsFetcherTest::testKeyword() {
   QVERIFY(!entry->field(QStringLiteral("year")).isEmpty());
 
   QVERIFY(!entry->field(QStringLiteral("cover")).isEmpty());
-  const Tellico::Data::Image& img = Tellico::ImageFactory::imageById(entry->field(QStringLiteral("cover")));
+  const auto cover = entry->field(QStringLiteral("cover"));
+  const Tellico::Data::Image& img = Tellico::ImageFactory::imageById(cover);
   QVERIFY(!img.isNull());
 }
 
 void DiscogsFetcherTest::testBarcode() {
-  // the total test case ends up exceeding the throttle limit so pause for a second
-  if(m_needToWait) QTest::qWait(5000);
-
   QString groupName = QStringLiteral("Discogs");
   if(!m_hasConfigFile || !m_config->hasGroup(groupName)) {
     QSKIP("This test requires a config file with Discogs settings.", SkipAll);
@@ -186,14 +175,13 @@ void DiscogsFetcherTest::testBarcode() {
   QCOMPARE(entry->field(QStringLiteral("barcode")), QStringLiteral("4 547366 014099"));
 
   QVERIFY(!entry->field(QStringLiteral("cover")).isEmpty());
-  const Tellico::Data::Image& img = Tellico::ImageFactory::imageById(entry->field(QStringLiteral("cover")));
+  const auto cover = entry->field(QStringLiteral("cover"));
+  const Tellico::Data::Image& img = Tellico::ImageFactory::imageById(cover);
   QVERIFY(!img.isNull());
 }
 
 // use the Raw query type to fully test the data for a Discogs release
 void DiscogsFetcherTest::testRawData() {
-  if(m_needToWait) QTest::qWait(5000);
-
   QString groupName = QStringLiteral("Discogs");
   if(!m_hasConfigFile || !m_config->hasGroup(groupName)) {
     QSKIP("This test requires a config file with Discogs settings.", SkipAll);
@@ -226,14 +214,13 @@ void DiscogsFetcherTest::testRawData() {
   QCOMPARE(trackList.at(0), QStringLiteral("Haunted::Evanescence::4:04"));
 
   QVERIFY(!entry->field(QStringLiteral("cover")).isEmpty());
-  const Tellico::Data::Image& img = Tellico::ImageFactory::imageById(entry->field(QStringLiteral("cover")));
+  const auto cover = entry->field(QStringLiteral("cover"));
+  const Tellico::Data::Image& img = Tellico::ImageFactory::imageById(cover);
   QVERIFY(!img.isNull());
 }
 
 // do another check to make sure the Vinyl format is captured
 void DiscogsFetcherTest::testRawDataVinyl() {
-  if(m_needToWait) QTest::qWait(5000);
-
   QString groupName = QStringLiteral("Discogs");
   if(!m_hasConfigFile || !m_config->hasGroup(groupName)) {
     QSKIP("This test requires a config file with Discogs settings.", SkipAll);
@@ -283,9 +270,6 @@ void DiscogsFetcherTest::testUpdate() {
 
 // bug 479503, https://bugs.kde.org/show_bug.cgi?id=479503
 void DiscogsFetcherTest::testMultiDisc() {
-  // the total test case ends up exceeding the throttle limit so pause for a bit
-  if(m_needToWait) QTest::qWait(5000);
-
   QString groupName = QStringLiteral("Discogs");
   if(!m_hasConfigFile || !m_config->hasGroup(groupName)) {
     QSKIP("This test requires a config file with Discogs settings.", SkipAll);
@@ -318,9 +302,6 @@ void DiscogsFetcherTest::testMultiDisc() {
 
 // https://bugs.kde.org/show_bug.cgi?id=499401
 void DiscogsFetcherTest::testMultiDiscOldWay() {
-  // the total test case ends up exceeding the throttle limit so pause for a bit
-  if(m_needToWait) QTest::qWait(5000);
-
   // group 2 has config to use old single track approach
   QString groupName = QStringLiteral("Discogs2");
   if(!m_hasConfigFile || !m_config->hasGroup(groupName)) {

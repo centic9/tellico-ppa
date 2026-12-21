@@ -26,9 +26,6 @@
 #define TELLICO_BARCHART_H
 
 #include <QChart>
-#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
-using QtCharts::QChart;
-#endif
 
 namespace Tellico {
 
@@ -36,6 +33,7 @@ namespace Tellico {
  * @author Robby Stephenson
  */
 class BarChart : public QChart {
+Q_OBJECT
 
 public:
   BarChart(const QStringList& names, const QList<qreal>& values);

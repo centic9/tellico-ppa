@@ -55,7 +55,8 @@ namespace Tellico {
       DataCrow,
       MARC,
       EBook,
-      Discogs
+      Discogs,
+      OnMyShelf
     };
 
     enum Action {

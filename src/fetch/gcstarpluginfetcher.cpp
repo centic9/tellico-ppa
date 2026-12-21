@@ -41,12 +41,7 @@
 #include <KShell>
 #include <KTar>
 #include <KLocalizedString>
-#include <karchive_version.h>
-#if KARCHIVE_VERSION >= QT_VERSION_CHECK(5,85,0)
 #include <KCompressionDevice>
-#else
-#include <KFilterDev>
-#endif
 
 #include <QTemporaryDir>
 #include <QDir>
@@ -77,7 +72,7 @@ GCstarPluginFetcher::PluginList GCstarPluginFetcher::plugins(int collType_) {
         QString output = QString::fromLocal8Bit(proc.readAllStandardOutput());
         if(!output.isEmpty()) {
           // always going to be x.y[.z] ?
-          static const QRegularExpression versionRx(QLatin1String("(\\d+)\\.(\\d+)(?:\\.(\\d+))?"));
+          static const QRegularExpression versionRx(QStringLiteral("(\\d+)\\.(\\d+)(?:\\.(\\d+))?"));
           QRegularExpressionMatch m = versionRx.match(output);
           if(m.hasMatch()) {
             int x = m.captured(1).toInt();
@@ -158,7 +153,7 @@ void GCstarPluginFetcher::readPluginsOld(int collType_, const QString& gcstar_) 
   QDir dir(gcstar_, QStringLiteral("GC*.pm"));
   dir.cd(QStringLiteral("../../lib/gcstar/GCPlugins/"));
 
-  static const QRegularExpression rx(QLatin1String("get(Name|Author|Lang)\\s*\\{\\s*return\\s+['\"](.+?)['\"]"));
+  static const QRegularExpression rx(QStringLiteral("get(Name|Author|Lang)\\s*\\{\\s*return\\s+['\"](.+?)['\"]"));
 
   PluginList plugins;
 
@@ -279,7 +274,7 @@ void GCstarPluginFetcher::stop() {
   m_data.clear();
   m_started = false;
   m_errors.clear();
-  emit signalDone(this);
+  Q_EMIT signalDone(this);
 }
 
 void GCstarPluginFetcher::slotData(const QByteArray& data_) {
@@ -311,11 +306,7 @@ void GCstarPluginFetcher::slotProcessExited() {
   }
 
   QBuffer filterBuffer(&m_data);
-#if KARCHIVE_VERSION >= QT_VERSION_CHECK(5,85,0)
   auto compressionType = KCompressionDevice::compressionTypeForMimeType(QStringLiteral("application/x-gzip"));
-#else
-  auto compressionType = KFilterDev::compressionTypeForMimeType(QStringLiteral("application/x-gzip"));
-#endif
   KCompressionDevice filter(&filterBuffer, false, compressionType);
   if(!filter.open(QIODevice::ReadOnly)) {
     myWarning() << "unable to open gzip filter";
@@ -356,7 +347,6 @@ void GCstarPluginFetcher::slotProcessExited() {
   gcsUrl.setPath(gcsUrl.path() + QLatin1String("/collection.gcs"));
 
   Import::GCstarImporter imp(gcsUrl);
-  imp.setHasRelativeImageLinks(true);
 
   Data::CollPtr coll = imp.collection();
   if(!coll) {
@@ -371,7 +361,7 @@ void GCstarPluginFetcher::slotProcessExited() {
   foreach(Data::EntryPtr entry, coll->entries()) {
     FetchResult* r = new FetchResult(this, entry);
     m_entries.insert(r->uid, entry);
-    emit signalResultFound(r);
+    Q_EMIT signalResultFound(r);
     if(!m_started) {
       return;
     }
@@ -478,13 +468,13 @@ void GCstarPluginFetcher::ConfigWidget::slotTypeChanged() {
     m_pluginCombo->addItem(pluginNames.last(), info);
   }
   slotPluginChanged();
-  emit signalName(preferredName());
+  Q_EMIT signalName(preferredName());
 }
 
 void GCstarPluginFetcher::ConfigWidget::slotPluginChanged() {
   PluginInfo info = m_pluginCombo->currentData().toHash();
   m_authorLabel->setText(info[QStringLiteral("author")].toString());
-  emit signalName(preferredName());
+  Q_EMIT signalName(preferredName());
 }
 
 void GCstarPluginFetcher::ConfigWidget::showEvent(QShowEvent*) {

@@ -244,20 +244,6 @@ public:
    */
   QStringList fieldTitles() const;
   /**
-   * Returns the title of an field, given its name.
-   *
-   * @param name The field name
-   * @return The field title
-   */
-  QString fieldTitleByName(const QString& name) const;
-  /**
-   * Returns the name of an field, given its title.
-   *
-   * @param title The field title
-   * @return The field name
-   */
-  QString fieldNameByTitle(const QString& title) const;
-  /**
    * Returns a list of the values of a given field for every entry
    * in the collection. The values in the list are not repeated. Attribute
    * values which contain ";" are split into separate values. Since this method
@@ -322,7 +308,9 @@ public:
 
   void setTrackGroups(bool b) { m_trackGroups = b; }
 
-  void addBorrower(Data::BorrowerPtr borrower);
+  void addBorrower(BorrowerPtr borrower);
+  bool removeBorrower(BorrowerPtr borrower);
+  BorrowerPtr borrowerByName(const QString& name) const;
   const BorrowerList& borrowers() const { return m_borrowers; }
   /**
    * Clears all vectors which contain shared ptrs
@@ -339,6 +327,12 @@ public:
    * Useful only for BibtexCollection to strip bibtex strings
    */
   virtual QString prepareText(const QString& text) const;
+
+  /**
+   * Tracks images for possible removal when saving
+   */
+  void imageChanged(const QString& oldValue, const QString& newValue);
+  QStringList imagesToRemove() const;
 
   /**
    * The string used for the people pseudo-group. This forces consistency.
@@ -388,6 +382,7 @@ private:
   QHash<QString, EntryGroupDict*> m_entryGroupDicts;
   QStringList m_entryGroups;
   QList<EntryGroup*> m_groupsToDelete;
+  QSet<QString> m_imagesToRemove;
 
   FilterList m_filters;
   BorrowerList m_borrowers;

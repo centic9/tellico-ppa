@@ -30,24 +30,32 @@
 #include "../collectionfactory.h"
 #include "../collections/bookcollection.h"
 #include "../collections/musiccollection.h"
+#include "../images/imagefactory.h"
+#include "../images/image.h"
 
 #include <KLocalizedString>
+#include <KSharedConfig>
+#include <KConfigGroup>
 
 #include <QTest>
 #include <QStandardPaths>
 
 QTEST_MAIN( CsvTest )
 
-#define QL1(x) QStringLiteral(x)
+#define QSL(x) QStringLiteral(x)
 
 void CsvTest::initTestCase() {
   QStandardPaths::setTestModeEnabled(true);
   KLocalizedString::setApplicationDomain("tellico");
+  Tellico::ImageFactory::init();
   Tellico::RegisterCollection<Tellico::Data::BookCollection> registerBook(Tellico::Data::Collection::Book, "book");
   Tellico::RegisterCollection<Tellico::Data::MusicCollection> registerAlbum(Tellico::Data::Collection::Album, "album");
 }
 
-void CsvTest::cleanupTestCase() {
+void CsvTest::init() {
+  // since the importer saves the settings, clear them out
+  KConfigGroup config(KSharedConfig::openConfig(), QStringLiteral("ImportOptions - CSV"));
+  config.deleteGroup();
 }
 
 void CsvTest::testTokens() {
@@ -69,16 +77,16 @@ void CsvTest::testTokens_data() {
   QTest::addColumn<QStringList>("tokens");
 
   QTest::newRow("basic") << "robby,stephenson is cool\t,," << ","
-    << (QStringList() << QL1("robby") << QL1("stephenson is cool") << QString() << QString());
+    << (QStringList() << QSL("robby") << QSL("stephenson is cool") << QString() << QString());
   QTest::newRow("space") << "robby,stephenson is cool\t,," << " "
-    << (QStringList() << QL1("robby,stephenson") << QL1("is") << QL1("cool\t,,"));
+    << (QStringList() << QSL("robby,stephenson") << QSL("is") << QSL("cool\t,,"));
   QTest::newRow("tab") << "robby\t\tstephenson" << "\t"
-    << (QStringList() << QL1("robby") << QString() << QL1("stephenson"));
+    << (QStringList() << QSL("robby") << QString() << QSL("stephenson"));
   // quotes get swallowed
   QTest::newRow("quotes") << "robby,\"stephenson,is,cool\"" << ","
-    << (QStringList() << QL1("robby") << QL1("stephenson,is,cool"));
+    << (QStringList() << QSL("robby") << QSL("stephenson,is,cool"));
   QTest::newRow("newline") << "robby,\"stephenson\n,is,cool\"" << ","
-    << (QStringList() << QL1("robby") << QL1("stephenson\n,is,cool"));
+    << (QStringList() << QSL("robby") << QSL("stephenson\n,is,cool"));
 }
 
 void CsvTest::testEntry() {
@@ -91,6 +99,9 @@ void CsvTest::testEntry() {
   exporter.setEntries(coll->entries());
   exporter.setFields(Tellico::Data::FieldList() << coll->fieldByName(QStringLiteral("title")));
 
+  QCOMPARE(exporter.formatString(), QLatin1String("CSV"));
+  QVERIFY(exporter.fileFilter().contains(QLatin1String(";;All Files (*)")));
+
   QString output = exporter.text();
   // the header line has the field titles, skip that
   output = output.section(QLatin1Char('\n'), 1);
@@ -102,8 +113,49 @@ void CsvTest::testImportBook() {
   QUrl url = QUrl::fromLocalFile(QFINDTESTDATA("data/test-book.csv"));
   Tellico::Import::CSVImporter importer(url);
   importer.setCollectionType(Tellico::Data::Collection::Book);
-  importer.setImportColumns({0, 1, 3, 4},
-                            {QStringLiteral("title"), QStringLiteral("author"), QStringLiteral("isbn"), QStringLiteral("binding")});
+  importer.setImportColumns({0, 1, 3, 4, 5},
+                            {QSL("title"),
+                             QSL("author"),
+                             QSL("isbn"),
+                             QSL("binding"),
+                             QSL("cover")});
+  importer.slotFirstRowHeader(true);
+  importer.setOptions(importer.options() | Tellico::Import::ImportExtendAllowed);
+  Tellico::Data::CollPtr coll = importer.collection();
+  QVERIFY(coll);
+  QCOMPARE(coll->type(), Tellico::Data::Collection::Book);
+
+  Tellico::Data::EntryList entries = coll->entries();
+  QCOMPARE(entries.size(), 1);
+  Tellico::Data::EntryPtr entry = entries.at(0);
+  QVERIFY(entry);
+  QCOMPARE(entry->field(QSL("title")), QSL("Cruel as the Grave"));
+  QCOMPARE(entry->field(QSL("author")), QSL("Penman, Sharon"));
+  QCOMPARE(entry->field(QSL("isbn")), QSL("0140270760"));
+  QCOMPARE(entry->field(QSL("binding")), QSL("square"));
+  QVERIFY(!entry->field(QSL("cover")).isEmpty());
+  const QImage expectedCover(QFINDTESTDATA("data/collectorz/image.png"));
+  QVERIFY(!expectedCover.isNull());
+  // Image IDs hash re-encoded PNG data, which can vary with the image libraries.
+  const QImage& cover = Tellico::ImageFactory::imageById(entry->field(QSL("cover")));
+  QCOMPARE(cover, expectedCover);
+}
+
+void CsvTest::testImportImage() {
+  QFile file(QFINDTESTDATA("data/test-book.csv"));
+  QVERIFY(file.open(QIODevice::ReadOnly));
+  auto text = QString::fromUtf8(file.readAll());
+  text.replace(QStringLiteral("collectorz/image.png"),
+               QFINDTESTDATA("data/collectorz/image.png"));
+
+  Tellico::Import::CSVImporter importer(text);
+  importer.setCollectionType(Tellico::Data::Collection::Book);
+  importer.setImportColumns({0, 1, 3, 4, 5},
+                            {QSL("title"),
+                             QSL("author"),
+                             QSL("isbn"),
+                             QSL("binding"),
+                             QSL("cover")});
   importer.slotFirstRowHeader(true);
   Tellico::Data::CollPtr coll = importer.collection();
   QVERIFY(coll);
@@ -113,10 +165,15 @@ void CsvTest::testImportBook() {
   QCOMPARE(entries.size(), 1);
   Tellico::Data::EntryPtr entry = entries.at(0);
   QVERIFY(entry);
-  QCOMPARE(entry->field(QStringLiteral("title")), QStringLiteral("Cruel as the Grave"));
-  QCOMPARE(entry->field(QStringLiteral("author")), QStringLiteral("Penman, Sharon"));
-  QCOMPARE(entry->field(QStringLiteral("isbn")), QStringLiteral("0140270760"));
-  QCOMPARE(entry->field(QStringLiteral("binding")), QStringLiteral("square"));
+  QCOMPARE(entry->field(QSL("title")), QSL("Cruel as the Grave"));
+  QCOMPARE(entry->field(QSL("author")), QSL("Penman, Sharon"));
+  QCOMPARE(entry->field(QSL("isbn")), QSL("0140270760"));
+  QCOMPARE(entry->field(QSL("binding")), QString()); // do not add new allowed value
+  QVERIFY(!entry->field(QSL("cover")).isEmpty());
+  const QImage expectedCover(QFINDTESTDATA("data/collectorz/image.png"));
+  QVERIFY(!expectedCover.isNull());
+  const QImage& cover = Tellico::ImageFactory::imageById(entry->field(QSL("cover")));
+  QCOMPARE(cover, expectedCover);
 }
 
 void CsvTest::testBug386483() {
@@ -124,8 +181,11 @@ void CsvTest::testBug386483() {
   Tellico::Import::CSVImporter importer(url);
   importer.setCollectionType(Tellico::Data::Collection::Album);
   importer.setImportColumns({0, 1, 2, 3, 6},
-                            {QStringLiteral("title"), QStringLiteral("label"), QStringLiteral("year"),
-                             QStringLiteral("track"), QStringLiteral("keyword")});
+                            {QSL("title"),
+                             QSL("label"),
+                             QSL("year"),
+                             QSL("track"),
+                             QSL("keyword")});
   importer.slotFirstRowHeader(false);
   importer.setDelimiter(QStringLiteral(","));
   importer.setColumnDelimiter(QStringLiteral("::"));
@@ -148,4 +208,32 @@ void CsvTest::testBug386483() {
   QCOMPARE(cols.at(0), QStringLiteral("track2"));
   QCOMPARE(cols.at(1), QStringLiteral("artist2"));
   QCOMPARE(cols.at(2), QStringLiteral("0:34"));
+}
+
+void CsvTest::testDateFormat() {
+  QUrl url = QUrl::fromLocalFile(QFINDTESTDATA("data/test-date.csv"));
+  Tellico::Import::CSVImporter importer(url);
+  importer.setCollectionType(Tellico::Data::Collection::Book);
+  importer.setImportColumns({0, 1, 2},
+                            {QSL("title"),
+                             QSL("cdate"),
+                             QSL("pur_date")});
+  importer.slotFirstRowHeader(false);
+  importer.setDelimiter(QStringLiteral(","));
+  Tellico::Data::CollPtr coll = importer.collection();
+  QVERIFY(coll);
+  QCOMPARE(coll->type(), Tellico::Data::Collection::Book);
+
+  Tellico::Data::EntryList entries = coll->entries();
+  QCOMPARE(entries.size(), 2);
+  Tellico::Data::EntryPtr entry = entries.at(0);
+  QVERIFY(entry);
+  QCOMPARE(entry->field(QStringLiteral("title")), QStringLiteral("title1"));
+  QCOMPARE(entry->field(QStringLiteral("cdate")), QStringLiteral("2025-12-25"));
+  QCOMPARE(entry->field(QStringLiteral("pur_date")), QStringLiteral("2025-12-25"));
+  entry = entries.at(1);
+  QVERIFY(entry);
+  QCOMPARE(entry->field(QStringLiteral("title")), QStringLiteral("title2"));
+  QCOMPARE(entry->field(QStringLiteral("cdate")), QStringLiteral("2025-12-25"));
+  QCOMPARE(entry->field(QStringLiteral("pur_date")), QStringLiteral("2025-12-25"));
 }

@@ -135,7 +135,7 @@ will honor those settings. However, custom template may choose to ignore them.</
 Additional templates may be installed directly, or downloaded from
 <ulink url="https://store.kde.org/">store.kde.org</ulink> by clicking
 the <guilabel>Download</guilabel> button. Any templates installed by the user may also be deleted.
-Entry templates are saved in <filename class="directory">$<envar>KDEHOME</envar>/share/apps/tellico/entry-templates/</filename>.
+Entry templates are saved in <filename class="directory">~/.local/share/tellico/entry-templates/</filename>.
 </para>
 
 <para>If you create a new template, please consider submitting it at <ulink url="https://store.kde.org/">store.kde.org</ulink>!</para>
@@ -162,6 +162,7 @@ while the full list is <ulink url="https://tellico-project.org/data-sources">ava
 <!-- books -->
 <listitem><simpara><link linkend="amazon-web-services">Amazon.com Web Services</link>,</simpara></listitem>
 <listitem><simpara><link linkend="isbndb">ISBNdb.com</link>,</simpara></listitem>
+<listitem><simpara><link linkend="hardcover">Hardcover</link>,</simpara></listitem>
 <listitem><simpara><link linkend="openlibrary">OpenLibrary.org</link>,</simpara></listitem>
 <listitem><simpara><link linkend="opds">OPDS catalogs</link>,</simpara></listitem>
 <!-- movies -->
@@ -175,6 +176,7 @@ while the full list is <ulink url="https://tellico-project.org/data-sources">ava
 <!-- music -->
 <listitem><simpara><link linkend="discogs">Discogs.com</link>,</simpara></listitem>
 <listitem><simpara><link linkend="musicbrainz">MusicBrainz.org</link>,</simpara></listitem>
+<listitem><simpara><link linkend="itunes">iTunes</link>,</simpara></listitem>
 <!-- video games -->
 <listitem><simpara><link linkend="tgdb">TheGamesDB.net</link>,</simpara></listitem>
 <listitem><simpara><link linkend="giantbomb">GiantBomb.com</link>,</simpara></listitem>
@@ -258,9 +260,15 @@ Some servers require a username and password for access. &appname; can use and s
 <title>SRU Servers</title>
 
 <para>
-SRU stands for <ulink url="http://www.loc.gov/standards/sru/">Search/Retrieve via &URL;</ulink> and is a standard search protocol for
-Internet searches. Some libraries use it for providing access to their data catalogs. Among them, the <ulink url="http://www.loc.gov/z3950/lcserver.html#oppr">US Library of Congress</ulink> is probably
-the best known.
+<acronym>SRU</acronym> stands for <ulink url="http://www.loc.gov/standards/sru/">Search/Retrieve via &URL;</ulink> and is a standard search protocol for
+Internet searches. Some libraries use it for providing access to their data catalogs. Among them, the <ulink url="http://www.loc.gov/z3950/lcserver.html#oppr">US Library of Congress</ulink> is probably the best known.
+</para>
+
+<para>
+Custom fields can be added to tweak Tellico's interaction with the SRU server. To override particular query protocols, use the x-tellico prefix and the desired field name. For
+example, to query ISBN using the bib schema instead of the bath schema, set <userinput>x-tellico-isbn</userinput>=<userinput>bib.isbn</userinput>. &tellico; can also make the
+SRU request by the POST method, if <userinput>x-tellico-method</userinput>=<userinput>POST</userinput>. In order to override the record schema, add a custom field setting
+<userinput>recordSchema</userinput>=<userinput>unimarcXchange</userinput>.
 </para>
 
 <screenshot>
@@ -284,10 +292,17 @@ the best known.
 </sect3>
 
 <sect3 id="isbndb">
-<title>ISBNdb.com</title>
-<para>
-<ulink url="http://isbndb.com">ISBNdb.com</ulink> is an online book database, from libraries around the world.
-</para>
+  <title>ISBNdb.com</title>
+  <para>
+    <ulink url="http://isbndb.com">ISBNdb.com</ulink> is an online book database, from libraries around the world.
+  </para>
+</sect3>
+
+<sect3 id="hardcover">
+  <title>Hardcover</title>
+  <para>
+    <ulink url="https://hardcover.app">Hardcover</ulink> is a social network and reading tracker.
+  </para>
 </sect3>
 
 <sect3 id="openlibrary">
@@ -387,6 +402,13 @@ The <ulink url="http://www.imdb.com">Internet Movie Database</ulink> provides in
 <para>
 <ulink url="http://musicbrainz.org">MusicBrainz.org</ulink> is a community music metadatabase that attempts to create a comprehensive music information site.
 </para>
+</sect3>
+
+<sect3 id="itunes">
+  <title>iTunes Search</title>
+  <para>
+    The <ulink url="https://performance-partners.apple.com/search-api">iTunes Search</ulink> provides information on content within the iTunes Store and Apple Books Store. You can search for a variety of content; including books, movies, podcasts, music, music videos, audiobooks, and TV shows.
+  </para>
 </sect3>
 
 </sect2>

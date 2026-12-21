@@ -37,7 +37,7 @@
 
 QTEST_GUILESS_MAIN( MobyGamesFetcherTest )
 
-MobyGamesFetcherTest::MobyGamesFetcherTest() : AbstractFetcherTest(), m_needToWait(false) {
+MobyGamesFetcherTest::MobyGamesFetcherTest() : AbstractFetcherTest() {
 }
 
 void MobyGamesFetcherTest::initTestCase() {
@@ -46,15 +46,6 @@ void MobyGamesFetcherTest::initTestCase() {
   if(m_hasConfigFile) {
     m_config = KSharedConfig::openConfig(QFINDTESTDATA("tellicotest_private.config"), KConfig::SimpleConfig);
   }
-}
-
-void MobyGamesFetcherTest::init() {
-  if(m_needToWait) QTest::qSleep(1000);
-  m_needToWait = false;
-}
-
-void MobyGamesFetcherTest::cleanup() {
-  m_needToWait = true;
 }
 
 void MobyGamesFetcherTest::testTitle() {
@@ -76,7 +67,7 @@ void MobyGamesFetcherTest::testTitle() {
   Tellico::Data::EntryList results = DO_FETCH1(fetcher, request, 5);
   Tellico::Data::EntryPtr entry;
   for(const auto& testEntry : std::as_const(results)) {
-    if(testEntry->field("platform") == QLatin1String("Nintendo Wii")) {
+    if(testEntry->field(QStringLiteral("platform")) == QLatin1String("Nintendo Wii")) {
       entry = testEntry;
       break;
     } else {
@@ -157,7 +148,7 @@ void MobyGamesFetcherTest::testRaw() {
   QCOMPARE(entry->field("year"), QStringLiteral("2006"));
   QCOMPARE(entry->field("platform"), QStringLiteral("Nintendo Wii"));
   QVERIFY(entry->field("genre").contains(QStringLiteral("Action")));
-//  QCOMPARE(entry->field("certification"), QStringLiteral("Teen"));
+  QCOMPARE(entry->field("certification"), QStringLiteral("Teen"));
   QCOMPARE(entry->field("pegi"), QStringLiteral("PEGI 12"));
   QCOMPARE(entry->field("publisher"), QStringLiteral("Nintendo Co., Ltd."));
   QCOMPARE(entry->field("developer"), QStringLiteral("Nintendo EAD"));

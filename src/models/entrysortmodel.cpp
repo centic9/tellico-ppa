@@ -24,9 +24,9 @@
 
 #include "entrysortmodel.h"
 #include "models.h"
-#include "fieldcomparison.h"
 #include "../field.h"
 #include "../entry.h"
+#include "../tellico_debug.h"
 
 using Tellico::EntrySortModel;
 
@@ -38,8 +38,15 @@ EntrySortModel::EntrySortModel(QObject* parent) : AbstractSortModel(parent) {
 
 void EntrySortModel::setFilter(Tellico::FilterPtr filter_) {
   if(m_filter != filter_ || (m_filter && *m_filter != *filter_)) {
+#if (QT_VERSION >= QT_VERSION_CHECK(6, 9, 0))
+    beginFilterChange();
+#endif
     m_filter = filter_;
-    invalidateFilter();
+#if (QT_VERSION >= QT_VERSION_CHECK(6, 10, 0))
+    endFilterChange(QSortFilterProxyModel::Direction::Rows);
+#else
+    invalidateRowsFilter();
+#endif
   }
 }
 
@@ -59,6 +66,10 @@ bool EntrySortModel::filterAcceptsRow(int row_, const QModelIndex& parent_) cons
 }
 
 bool EntrySortModel::lessThan(const QModelIndex& left_, const QModelIndex& right_) const {
+  if(!left_.isValid() || !right_.isValid()) {
+    return false;
+  }
+
   if(sortRole() != EntryPtrRole) {
     // for RowCount sorting, if there are no children, then sort by title
     if(sortRole() == RowCountRole) {
@@ -67,7 +78,7 @@ bool EntrySortModel::lessThan(const QModelIndex& left_, const QModelIndex& right
       if(leftCount == 0 && rightCount == 0) {
         // also, never sort descending by title when sorting parent by count
         const int res = left_.data().toString().localeAwareCompare(right_.data().toString());
-        return sortOrder() == Qt::DescendingOrder ? (res >= 0) : (res < 0);
+        return sortOrder() == Qt::DescendingOrder ? (res > 0) : (res < 0);
       }
     }
     return AbstractSortModel::lessThan(left_, right_);
@@ -88,12 +99,7 @@ bool EntrySortModel::lessThan(const QModelIndex& left_, const QModelIndex& right
   QModelIndex right = right_;
 
   for(int i = 0; i < 3; ++i) {
-    FieldComparison* comp = getComparison(left);
-    if(!comp || !left.isValid() || !right.isValid()) {
-      return false;
-    }
-
-    const int res = comp->compare(leftEntry, rightEntry);
+    const int res = doComparison(left, leftEntry, rightEntry);
     if(res == 0) {
       switch (i) {
         case 0:
@@ -107,6 +113,9 @@ bool EntrySortModel::lessThan(const QModelIndex& left_, const QModelIndex& right
         case 2:
           return false;
       }
+      if(!left.isValid() || !right.isValid()) {
+        return false;
+      }
     } else {
       return res < 0;
     }
@@ -116,21 +125,21 @@ bool EntrySortModel::lessThan(const QModelIndex& left_, const QModelIndex& right
 
 void EntrySortModel::clearData() {
   m_filter = FilterPtr();
-  qDeleteAll(m_comparisons);
   m_comparisons.clear();
 }
 
-Tellico::FieldComparison* EntrySortModel::getComparison(const QModelIndex& index_) const {
-  if(m_comparisons.contains(index_.column())) {
-    return m_comparisons.value(index_.column());
-  }
-  FieldComparison* comp = nullptr;
-  if(index_.isValid()) {
+int EntrySortModel::doComparison(const QModelIndex& index_, Data::EntryPtr entry1_, Data::EntryPtr entry2_) const {
+  // the index is known to be valid
+  auto it = m_comparisons.find(index_.column());
+  if(it == m_comparisons.end()) {
     Data::FieldPtr field = index_.model()->headerData(index_.column(), Qt::Horizontal, FieldPtrRole).value<Data::FieldPtr>();
     if(field) {
-      comp = FieldComparison::create(field);
-      m_comparisons.insert(index_.column(), comp);
+      auto res = m_comparisons.insert({index_.column(), FieldComparison::create(field)});
+      it = res.first;
+    } else {
+      myWarning() << "No valid field for comparison";
+      return 0;
     }
   }
-  return comp;
+  return it->second->compare(entry1_, entry2_);
 }

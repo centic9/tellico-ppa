@@ -117,7 +117,7 @@ Tellico::Data::CollPtr BoardGameGeekImporter::collection() {
   // could return HTTP 202 while the caching system generates the file
   // see https://boardgamegeek.com/thread/1188687/export-collections-has-been-updated-xmlapi-develop
   // also has a root node of message. Try 5 times, waiting by 2 seconds each time
-  bool hasMessage = dom.documentElement().tagName() == QStringLiteral("message");
+  bool hasMessage = dom.documentElement().tagName() == QLatin1StringView("message");
   for(int loopCount = 0; hasMessage && loopCount < 5; ++loopCount) {
     // wait 2 seconds and try again
     QElapsedTimer timer;
@@ -127,7 +127,7 @@ Tellico::Data::CollPtr BoardGameGeekImporter::collection() {
       QThread::msleep(500);
     }
     dom = FileHandler::readXMLDocument(u, false, true);
-    hasMessage = dom.documentElement().tagName() == QStringLiteral("message");
+    hasMessage = dom.documentElement().tagName() == QLatin1StringView("message");
   }
 
   if(hasMessage) {
@@ -162,8 +162,8 @@ Tellico::Data::CollPtr BoardGameGeekImporter::collection() {
   const bool showProgress = options() & ImportProgress;
   if(showProgress) {
     // use 10 as the amount for reading the ids
-    emit signalTotalSteps(this, 10 + 100);
-    emit signalProgress(this, 10);
+    Q_EMIT signalTotalSteps(this, 10 + 100);
+    Q_EMIT signalProgress(this, 10);
   }
 
   m_coll = new Data::BoardGameCollection(true);
@@ -200,6 +200,7 @@ Tellico::Data::CollPtr BoardGameGeekImporter::collection() {
 #endif
 
     Import::TellicoImporter imp(str);
+    imp.setOptions(options());
     imp.setOptions(imp.options() ^ Import::ImportShowImageErrors);
     Data::CollPtr c = imp.collection();
     if(!c) {
@@ -218,7 +219,7 @@ Tellico::Data::CollPtr BoardGameGeekImporter::collection() {
     setStatusMessage(imp.statusMessage());
 
     if(showProgress) {
-      emit signalProgress(this, 10 + 100*maxSize/idList.size());
+      Q_EMIT signalProgress(this, 10 + 100*maxSize/idList.size());
       qApp->processEvents();
     }
   }

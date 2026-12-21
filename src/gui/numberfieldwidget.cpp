@@ -54,19 +54,15 @@ void NumberFieldWidget::initLineEdit() {
 
   // regexp is any number of digits followed optionally by any number of
   // groups of a semi-colon followed optionally by a space, followed by digits
-  QRegularExpression rx(QLatin1String("-?\\d*(; ?-?\\d*)*"));
+  QRegularExpression rx(QStringLiteral("-?\\d*(; ?-?\\d*)*"));
   m_lineEdit->setValidator(new QRegularExpressionValidator(rx, this));
 }
 
 void NumberFieldWidget::initSpinBox() {
   // intentionally allow only positive numbers. -1 means non empty
-  m_spinBox = new GUI::SpinBox(-1, std::numeric_limits<int>::max(), this);
+  m_spinBox = new GUI::SpinBox(-1, std::numeric_limits<qint64>::max(), this);
   m_spinBox->setValue(-1);
-#if (QT_VERSION < QT_VERSION_CHECK(5, 14, 0))
-  void (GUI::SpinBox::* textChanged)(const QString&) = &GUI::SpinBox::valueChanged;
-#else
   void (GUI::SpinBox::* textChanged)(const QString&) = &GUI::SpinBox::textChanged;
-#endif
   connect(m_spinBox, textChanged, this, &NumberFieldWidget::checkModified);
 }
 
@@ -89,11 +85,11 @@ void NumberFieldWidget::setTextImpl(const QString& text_) {
       return;
     }
     bool ok;
-    int n = text_.toInt(&ok);
+    qint64 n = text_.toLongLong(&ok);
     if(ok) {
       // did just allow positive
       if(n < m_spinBox->minimum()+1) {
-        m_spinBox->setMinimum(std::numeric_limits<int>::min()+1);
+        m_spinBox->setMinimum(std::numeric_limits<qint64>::min()+1);
       }
       m_spinBox->setValue(n);
     }

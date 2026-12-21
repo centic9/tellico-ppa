@@ -1,2 +1,5 @@
 # HTML template
 tellico-data: package-contains-documentation-outside-usr-share-doc [usr/share/tellico/*]
+# This is really a Python script; the sh shebang is used to "bootstrap"
+# to the available Python version
+tellico-data: bash-term-in-posix-shell '*' [usr/share/tellico/data-sources/*.py:*]

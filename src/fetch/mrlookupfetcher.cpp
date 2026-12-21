@@ -108,7 +108,7 @@ void MRLookupFetcher::stop() {
     m_job = nullptr;
   }
   m_started = false;
-  emit signalDone(this);
+  Q_EMIT signalDone(this);
 }
 
 Tellico::Data::EntryPtr MRLookupFetcher::fetchEntryHook(uint uid_) {
@@ -155,7 +155,8 @@ void MRLookupFetcher::slotComplete(KJob* job_) {
   QString bibtexString;
 
   // grab everything within the <pre></pre> block
-  static const QRegularExpression preRx(QLatin1String("<pre>(.+?)</pre>"), QRegularExpression::DotMatchesEverythingOption);
+  static const QRegularExpression preRx(QStringLiteral("<pre>(.+?)</pre>"),
+                                        QRegularExpression::DotMatchesEverythingOption);
   QRegularExpressionMatchIterator i = preRx.globalMatch(text);
   while(i.hasNext()) {
     QRegularExpressionMatch match = i.next();
@@ -203,8 +204,8 @@ void MRLookupFetcher::slotComplete(KJob* job_) {
     }
 
     FetchResult* r = new FetchResult(this, entry);
-    m_entries.insert(r->uid, Data::EntryPtr(entry));
-    emit signalResultFound(r);
+    m_entries.insert(r->uid, entry);
+    Q_EMIT signalResultFound(r);
   }
 //  m_hasMoreResults = m_start <= m_total;
   m_hasMoreResults = false; // for now, no continued searches

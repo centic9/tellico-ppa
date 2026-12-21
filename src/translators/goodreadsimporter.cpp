@@ -97,7 +97,7 @@ Tellico::Data::CollPtr GoodreadsImporter::collection() {
 
   // if the user is not all digits, assume it's a user name and
   // convert it to a user id
-  static const QRegularExpression digitsRx(QLatin1String("^\\d+$"));
+  static const QRegularExpression digitsRx(QStringLiteral("^\\d+$"));
   if(!digitsRx.match(m_user).hasMatch()) {
     m_user = idFromName(m_user);
   }
@@ -127,8 +127,10 @@ Tellico::Data::CollPtr GoodreadsImporter::collection() {
 //  myDebug() << str;
 
   Import::TellicoImporter imp(str);
+  imp.setOptions(options());
   imp.setOptions(imp.options() ^ Import::ImportShowImageErrors);
   m_coll = imp.collection();
+  m_coll->removeField(QStringLiteral("goodreads-id"));
   setStatusMessage(imp.statusMessage());
 
   cg.writeEntry("User ID", m_user);

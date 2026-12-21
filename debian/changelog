@@ -1,17 +1,133 @@
-tellico (4.1.3-1ubuntu2) resolute; urgency=medium
+tellico (4.3.2-1) unstable; urgency=medium
 
-  * debian/tellico-apparmor: fix profile syntax (LP: #2120284)
-    - Thanks to Theofilos Intzoglou (parapente).
+  * New upstream release.
+  * Rely on the embedded copy of libbtparse for now, as the newer versions
+    of Text-BibTeX do not package a C library anymore: (Closes: #1156556)
+    - remove the libbtparse-dev build dependency
+  * Export LC_ALL=en_US.UTF-8: some unit tests assume a certain sorting order
+    - add the locales-all build dependency for it.
 
- -- Robert Kratky <robert.kratky@canonical.com>  Tue, 21 Oct 2025 13:26:14 +0200
+ -- Pino Toscano <pino@debian.org>  Mon, 21 Dec 2026 12:19:34 +0100
 
-tellico (4.1.3-1ubuntu1) questing; urgency=medium
+tellico (4.3.1-1) unstable; urgency=medium
 
-  * Merge from Debian unstable. Remaining changes:
-    - Kubuntu Vcs and maintainer fields
-    - Add apparmor profile to fix userns.
+  * New upstream release.
 
- -- Rik Mills <rikmills@kde.org>  Mon, 11 Aug 2025 17:14:46 +0100
+ -- Pino Toscano <pino@debian.org>  Mon, 16 Nov 2026 09:14:59 +0100
+
+tellico (4.3-1) unstable; urgency=medium
+
+  * New upstream release.
+  * Add a basic debian/upstream/metadata file.
+  * Update lintian overrides.
+
+ -- Pino Toscano <pino@debian.org>  Sun, 04 Oct 2026 14:10:29 +0200
+
+tellico (4.2.2-1) unstable; urgency=medium
+
+  * New upstream release.
+  * Convert watch file to v5.
+  * Bump the debhelper compatibility to 14:
+    - bump the debhelper-compat build dependency to 14
+    - drop the ${shlibs:Depends}, ${misc:Depends}, ${perl:Depends}, and
+      ${python3:Depends} substvars
+
+ -- Pino Toscano <pino@debian.org>  Sat, 22 Aug 2026 09:07:30 +0200
+
+tellico (4.2.1-1) unstable; urgency=medium
+
+  * New upstream release.
+  * Update the patches:
+    - upstream_Use-HTML-4.01-Transitional-instead-of-Strict.patch: drop,
+      backported from upstream
+    - upstream_tests-fix-skip-PdfTest-testBookCollectionMetadata-in.patch:
+      drop, backported from upstream
+  * Bump Standards-Version to 4.7.4, no changes required.
+
+ -- Pino Toscano <pino@debian.org>  Sat, 04 Jul 2026 09:05:50 +0200
+
+tellico (4.2-2) unstable; urgency=medium
+
+  * Enable the usage of kio-thumbnail with SVG support (for icons) during the
+    tests:
+    - add the kio-extras, and qt6-svg-plugins test build dependencies
+    - drop the patch skip-failing-filelisting-test.diff, the test passes now
+  * Backport upstream commit 260026c1db12cdecf7ec51af9b90292d5b7e157f to skip
+    PdfTest::testBookCollectionMetadata when there is no KFileMetaData PDF
+    extractor available; patch
+    upstream_tests-fix-skip-PdfTest-testBookCollectionMetadata-in.patch
+    - drop patch skip-pdf-linux-i386.diff, obsolete now
+
+ -- Pino Toscano <pino@debian.org>  Sun, 22 Feb 2026 07:44:56 +0100
+
+tellico (4.2-1) unstable; urgency=medium
+
+  * New upstream release.
+  * Update the build dependencies according to the upstream build system:
+    - bump Qt packages to 6.5
+    - bump KF packages to 6.0.0
+    - bump yaz packages to 3.0
+    - add libkf6filemetadata-bin for tests (needed for the PDF file metadata)
+  * Update the patches:
+    - skip-failing-filelisting-test.diff: refresh
+  * Recommend libkf6filemetadata-bin for the additional plugins for file
+    metadata.
+  * Backport upstream commit 1d596655e8294a4e5bb74c384dafb537141935a0 to make
+    exported HTML files validating ones; patch
+    upstream_Use-HTML-4.01-Transitional-instead-of-Strict.patch.
+  * "Fix" PdfTest::testBookCollectionMetadata() on Linux/i386, as poppler-qt6
+    is not available on that architecture; patch skip-pdf-linux-i386.diff.
+
+ -- Pino Toscano <pino@debian.org>  Tue, 17 Feb 2026 10:15:58 +0100
+
+tellico (4.1.5-1) unstable; urgency=medium
+
+  * New upstream release.
+  * Explicitly add the libxml2-utils test build dependency, needed for xmllint.
+  * Bump Standards-Version to 4.7.3, no changes required.
+  * Update the patches:
+    - upstream_Adapt-XML-validation-tests-to-libxml2-2.15.patch: drop,
+      backported from upstream
+    - tests-avoid-Group_Statistics.diff: drop, Group_Statistics.xsl was removed
+    - Change-XML-removeInvalidXml-to-check-chars-as-explic.diff: drop, fixed
+      upstream
+  * Drop Priority: optional, no more needed since dpkg 1.22.13.
+  * Remove source lintian overrides due to removed files upstream.
+
+ -- Pino Toscano <pino@debian.org>  Thu, 22 Jan 2026 07:42:30 +0100
+
+tellico (4.1.4-2) unstable; urgency=medium
+
+  * Skip Group_Statistics.xsl in HtmlExporterTest::testTemplatesTidy(), as
+    this template is buggy, and removed upstream (already for 4.1.5+); patch
+    tests-avoid-Group_Statistics.diff
+    - drop patch xfail_libxml2.15.diff, obsoleted by the aforementioned patch
+  * Backport the upstream MR
+    https://invent.kde.org/office/tellico/-/merge_requests/30 to explicitly use
+    signed char for a fallback-of-fallback XML sanitization method; patch
+    Change-XML-removeInvalidXml-to-check-chars-as-explic.diff.
+    (Closes: #1121706)
+  * Switch the dbus test build dependency to dbus-daemon, as only
+    dbus-run-session is needed. (Closes: #1122725)
+
+ -- Pino Toscano <pino@debian.org>  Thu, 18 Dec 2025 09:05:48 +0100
+
+tellico (4.1.4-1) unstable; urgency=medium
+
+  * New upstream release.
+  * Drop Rules-Requires-Root: no, no more needed since Debian trixie.
+  * Backport upstream commit beaa6edc3cd44536bfe0ae73a4685b581693ea76 to fix
+    TellicoReadTest with libxml2 2.15; patch
+    upstream_Adapt-XML-validation-tests-to-libxml2-2.15.patch.
+  * Temporarily XFAIL two test cases in HtmlExporterTest::testTemplatesTidy()
+    (the ones with Group_Statistics.xsl), as there seems to be a problem when
+    loading the generated HTML file when using libxml2 2.15 (reported upstream
+    as https://bugs.kde.org/show_bug.cgi?id=511207); patch
+    xfail_libxml2.15.diff.
+  * Print the leftover temporary files after running the tests, to easily spot
+    leaked files.
+
+ -- Pino Toscano <pino@debian.org>  Wed, 29 Oct 2025 10:43:23 +0100
 
 tellico (4.1.3-1) unstable; urgency=medium
 
@@ -21,26 +137,6 @@ tellico (4.1.3-1) unstable; urgency=medium
     - add libkf6colorscheme-dev
 
  -- Pino Toscano <pino@debian.org>  Sun, 10 Aug 2025 09:10:04 +0200
-
-tellico (4.1.1-1ubuntu3) questing; urgency=medium
-
-  * No-change rebuild for libxml2 soname change.
-
- -- Matthias Klose <doko@ubuntu.com>  Fri, 23 May 2025 06:06:35 +0200
-
-tellico (4.1.1-1ubuntu2) plucky; urgency=medium
-
-  * Update apparmor to qt6. 
-
- -- Scarlett Moore <sgmoore@debian.org>  Sun, 30 Mar 2025 04:51:22 -0700
-
-tellico (4.1.1-1ubuntu1) plucky; urgency=medium
-
-  * Merge from Debian unstable. Remaining changes:
-    - Kubuntu Vcs and maintainer fields
-    - Add apparmor profile to fix userns.
-
- -- Rik Mills <rikmills@kde.org>  Mon, 17 Feb 2025 14:09:42 +0000
 
 tellico (4.1.1-1) unstable; urgency=medium
 
@@ -56,18 +152,6 @@ tellico (4.1.1-1) unstable; urgency=medium
     - drop all the manually specified addons and buildsystem for dh
 
  -- Pino Toscano <pino@debian.org>  Tue, 11 Feb 2025 20:10:13 +0100
-
-tellico (4.1-1ubuntu2) plucky; urgency=medium
-
-  * Fix apparmor profile install.
-
- -- Rik Mills <rikmills@kde.org>  Sat, 08 Feb 2025 14:42:08 +0000
-
-tellico (4.1-1ubuntu1) plucky; urgency=medium
-
-  * Add back apparmor profile.
-
- -- Rik Mills <rikmills@kde.org>  Sat, 08 Feb 2025 14:10:08 +0000
 
 tellico (4.1-1) unstable; urgency=medium
 

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CC0-1.0
 
 Dependencies:
-- 'on': ['Linux/Qt6', 'FreeBSD/Qt6']
+- 'on': ['Linux', 'FreeBSD']
   'require':
     'frameworks/extra-cmake-modules': '@latest-kf6'
     'frameworks/kconfig': '@latest-kf6'
@@ -15,31 +15,16 @@ Dependencies:
     'frameworks/kiconthemes': '@latest-kf6'
     'frameworks/kitemmodels': '@latest-kf6'
     'frameworks/knewstuff': '@latest-kf6'
+    'frameworks/kcolorscheme': '@latest-kf6'
     'frameworks/kcrash': '@latest-kf6'
     'frameworks/solid': '@latest-kf6'
+    'network/kio-extras': '@latest-kf6'
     'multimedia/libkcddb': '@latest-kf6'
     'graphics/libksane': '@latest-kf6'
 
-- 'on': ['Linux/Qt5']
-  'require':
-    'frameworks/ki18n': '@stable'
-    'frameworks/kxmlgui': '@stable'
-    'frameworks/kio': '@stable'
-    'frameworks/kfilemetadata': '@stable'
-    'frameworks/kiconthemes': '@stable'
-    'frameworks/kitemmodels': '@stable'
-    'frameworks/kparts': '@stable'
-    'frameworks/kcoreaddons': '@stable'
-    'frameworks/ktexteditor': '@stable'
-    'frameworks/kdoctools': '@stable'
-    'frameworks/knewstuff': '@stable'
-    'frameworks/kcrash': '@stable'
-    'frameworks/solid': '@stable'
-    'frameworks/extra-cmake-modules': '@stable'
-
 Options:
   run-tests: True
-  require-passing-tests-on: [ 'Linux' ]
+  require-passing-tests-on: [ 'Linux', 'FreeBSD' ]
   run-cppcheck: True
   cppcheck-arguments: '--enable=warning,style,performance'
   cppcheck-ignore-files:

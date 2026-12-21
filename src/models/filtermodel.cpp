@@ -83,7 +83,10 @@ int FilterModel::rowCount(const QModelIndex& index_) const {
   // for a filter node, an id == -1 then it means it has not yet been populated (better than checking
   // if childCount() == 0 since a filter could have zero entry matches)
   if(!m_beingInvalidated && node->id() == -1) {
-    populateFilterNode(node, m_filters.at(index_.row()));
+    auto filter = m_filters.at(index_.row());
+    Q_ASSERT(filter);
+    const auto entries = filteredEntries(filter);
+    populateFilterNode(node, entries);
   }
   return node->childCount();
 }
@@ -108,7 +111,7 @@ bool FilterModel::setHeaderData(int section_, Qt::Orientation orientation_,
     return false;
   }
   m_header = value_.toString();
-  emit headerDataChanged(orientation_, section_, section_);
+  Q_EMIT headerDataChanged(orientation_, section_, section_);
   return true;
 }
 
@@ -127,7 +130,7 @@ QVariant FilterModel::data(const QModelIndex& index_, int role_) const {
     case Qt::DisplayRole:
       if(parent.isValid()) {
         // it points to an entry
-        Data::EntryPtr e = entry(index_);
+        auto e = entry(index_);
         return e ? e->title() : QString();
       } else {
         // it points to a filter
@@ -135,8 +138,15 @@ QVariant FilterModel::data(const QModelIndex& index_, int role_) const {
         return f ? f->name() : QString();
       }
     case Qt::DecorationRole:
-      return parent.isValid() ? QIcon(QLatin1String(":/icons/") + CollectionFactory::typeName(entry(index_)->collection()))
-                              : QIcon::fromTheme(QLatin1String("view-filter"));
+      if(parent.isValid()) {
+        auto e = entry(index_);
+        if(!e || !e->collection()) {
+          return QVariant();
+        }
+        return QIcon(QStringLiteral(":/icons/") + CollectionFactory::typeName(e->collection()));
+      } else {
+        return QIcon::fromTheme(QStringLiteral("view-filter"));
+      }
     case RowCountRole:
       return rowCount(index_);
     case EntryPtrRole:
@@ -191,6 +201,10 @@ void FilterModel::clear() {
 }
 
 void FilterModel::addFilters(const Tellico::FilterList& filters_) {
+  if(filters_.isEmpty()) { // shouldn't ever happen
+    myWarning() << "adding empty filter list!";
+    return;
+  }
   beginInsertRows(QModelIndex(), rowCount(), rowCount()+filters_.count()-1);
   m_filters += filters_;
   foreach(FilterPtr filter, filters_) {
@@ -258,22 +272,29 @@ void FilterModel::invalidate(const QModelIndex& index_) {
   Node* filterNode = static_cast<Node*>(index_.internalPointer());
   Q_ASSERT(filterNode);
   if(!filterNode) {
+    m_beingInvalidated = false;
     return;
   }
 
-  beginRemoveRows(index_, 0, filterNode->childCount() - 1);
-  filterNode->removeAll();
-  endRemoveRows();
-
-  Data::EntryList entries = Data::Document::self()->filteredEntries(filter(index_));
-  beginInsertRows(index_, 0, entries.count() - 1);
-  foreach(Data::EntryPtr entry, entries) {
-    Node* childNode = new Node(filterNode, entry->id());
-    filterNode->addChild(childNode);
+  if(filterNode->childCount() > 0) {
+    beginRemoveRows(index_, 0, filterNode->childCount() - 1);
+    filterNode->removeAll();
+    endRemoveRows();
   }
-  endInsertRows();
 
-  emit dataChanged(index_, index_);
+  const auto entries = filteredEntries(filter(index_));
+  if(entries.count() > 0) {
+    beginInsertRows(index_, 0, entries.count() - 1);
+    foreach(Data::EntryPtr entry, entries) {
+      Node* childNode = new Node(filterNode, entry->id());
+      filterNode->addChild(childNode);
+    }
+    endInsertRows();
+  }
+  // for filter nodes (which don't need ID), an ID value of 0 instead of -1 means it has been populated
+  filterNode->setID(0);
+
+  Q_EMIT dataChanged(index_, index_);
   m_beingInvalidated = false;
 }
 
@@ -298,15 +319,26 @@ bool FilterModel::indexContainsEntry(const QModelIndex& parent_, Data::EntryPtr 
   return false;
 }
 
-void FilterModel::populateFilterNode(Node* node_, const FilterPtr filter_) const {
+Tellico::Data::EntryList FilterModel::filteredEntries(const Tellico::FilterPtr filter_) const {
+  const Data::EntryList entries = Data::Document::self()->collection()->entries();
+  Data::EntryList matches;
+  matches.reserve(entries.count());
+  foreach(Data::EntryPtr entry, entries) {
+    if(filter_->matches(entry)) {
+      matches.append(entry);
+    }
+  }
+  matches.squeeze();
+  return matches;
+}
+
+void FilterModel::populateFilterNode(Node* node_, const Data::EntryList& entries_) const {
   Q_ASSERT(node_);
-  Q_ASSERT(filter_);
-  if(!node_ || !filter_) {
+  if(!node_) {
     return;
   }
 
-  Data::EntryList entries = Data::Document::self()->filteredEntries(filter_);
-  foreach(Data::EntryPtr entry, entries) {
+  foreach(Data::EntryPtr entry, entries_) {
     Node* childNode = new Node(node_, entry->id());
     node_->addChild(childNode);
   }

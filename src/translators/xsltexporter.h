@@ -29,6 +29,8 @@ class KUrlRequester;
 
 #include "exporter.h"
 
+class XSLTExporterTest;
+
 namespace Tellico {
   namespace Export {
 
@@ -36,12 +38,17 @@ namespace Tellico {
  * @author Robby Stephenson
  */
 class XSLTExporter : public Exporter {
+Q_OBJECT
+
+friend class ::XSLTExporterTest;
+
 public:
-  XSLTExporter(Data::CollPtr coll);
+  XSLTExporter(Data::CollPtr coll, const QUrl& baseUrl);
 
   virtual bool exec() override;
   virtual QString formatString() const override;
   virtual QString fileFilter() const override;
+  virtual QString defaultFileExtension() const override { return QString(); } // can be anything
 
   virtual QWidget* widget(QWidget* parent) override;
 

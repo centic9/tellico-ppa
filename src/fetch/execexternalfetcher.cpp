@@ -52,33 +52,31 @@
 #include <QGridLayout>
 #include <QStandardItemModel>
 
+#include <memory>
+
+namespace {
+  static const qsizetype MIN_ARG_CONFIG_COUNT = 3;
+}
+
 using Tellico::Fetch::ExecExternalFetcher;
 
 QStringList ExecExternalFetcher::parseArguments(const QString& str_) {
   // matching escaped quotes is too hard... :(
-  static const QRegularExpression quotes(QLatin1String("(['\"])(.*?)\\1"));
-  static const QRegularExpression spaces(QLatin1String("\\s+?"));
+  static const QRegularExpression quotes(QStringLiteral("(['\"])(.*?)\\1"));
+  static const QRegularExpression spaces(QStringLiteral("\\s+?"));
 
   QStringList args;
   QRegularExpressionMatch match;
   int pos = 0;
   for(int nextPos = str_.indexOf(quotes, pos, &match); nextPos > -1; pos = nextPos+1, nextPos = str_.indexOf(quotes, pos, &match)) {
     // a non-quotes arguments runs from pos to nextPos
-#if (QT_VERSION < QT_VERSION_CHECK(5, 14, 0))
-    args += str_.mid(pos, nextPos-pos).split(spaces, QString::SkipEmptyParts);
-#else
     args += str_.mid(pos, nextPos-pos).split(spaces, Qt::SkipEmptyParts);
-#endif
     // move nextpos marker to end of match
     nextPos += match.capturedLength();
     args += match.captured(2);
   }
   // catch the end stuff
-#if (QT_VERSION < QT_VERSION_CHECK(5, 14, 0))
-  args += str_.mid(pos).split(spaces, QString::SkipEmptyParts);
-#else
   args += str_.mid(pos).split(spaces, Qt::SkipEmptyParts);
-#endif
 
   return args;
 }
@@ -91,6 +89,7 @@ ExecExternalFetcher::~ExecExternalFetcher() {
   if(m_process) {
     m_process->kill();
     m_process->deleteLater();
+    m_process = nullptr;
   }
 }
 
@@ -99,7 +98,11 @@ QString ExecExternalFetcher::source() const {
 }
 
 bool ExecExternalFetcher::canSearch(Fetch::FetchKey k) const {
-  return m_args.contains(k) || (m_canUpdate && k == ExecUpdate);
+  return m_argKeys.contains(k) || (m_canUpdate && k == ExecUpdate);
+}
+
+QString ExecExternalFetcher::userKeyLabel(FetchKey k) const {
+  return m_userLabels.value(k);
 }
 
 bool ExecExternalFetcher::canFetch(int type_) const {
@@ -107,25 +110,38 @@ bool ExecExternalFetcher::canFetch(int type_) const {
 }
 
 void ExecExternalFetcher::readConfigHook(const KConfigGroup& config_) {
-  QString s = config_.readPathEntry("ExecPath", QString());
+  const QString s = config_.readPathEntry("ExecPath", QString());
   if(!s.isEmpty()) {
     m_path = s;
   }
-  QList<int> argKeys;
-  if(config_.hasKey("ArgumentKeys")) {
-    argKeys = config_.readEntry("ArgumentKeys", argKeys);
-  } else {
-    myDebug() << "appending default keyword argument";
-    argKeys.append(Keyword);
-  }
-  QStringList args = config_.readEntry("Arguments", QStringList());
+  const QList<int> argKeys = config_.readEntry("ArgumentKeys", QList<int>());
+  const QStringList args = config_.readEntry("Arguments", QStringList());
   if(argKeys.count() != args.count()) {
-    myWarning() << "unequal number of arguments and keys";
+    myWarning() << source() << "- unequal number of arguments and keys";
   }
-  int n = qMin(argKeys.count(), args.count());
+  KeyMap keyMap;
+  const int n = qMin(argKeys.count(), args.count());
   for(int i = 0; i < n; ++i) {
-    m_args.insert(static_cast<FetchKey>(argKeys[i]), args[i]);
+    if(argKeys[i] < Raw) {
+      keyMap.insert(static_cast<FetchKey>(argKeys[i]), args[i]);
+    }
   }
+  // so we're always sorted by the key
+  m_argKeys = keyMap.keys();
+  m_argValues = keyMap.values();
+
+  // if there are user-defined argument labels
+  const QList<int> userKeys = config_.readEntry("UserKeys", QList<int>());
+  const QStringList userLabels = config_.readEntry("UserKeyLabels", QStringList());
+  if(userKeys.count() != userLabels.count()) {
+    myWarning() << source() << "- unequal number of user labels and keys";
+  }
+  const int n2 = qMin(userKeys.count(), userLabels.count());
+  m_userLabels.clear();
+  for(int i = 0; i < n2; ++i) {
+    m_userLabels.insert(static_cast<FetchKey>(userKeys[i]), userLabels[i]);
+  }
+
   if(config_.hasKey("UpdateArgs")) {
     m_canUpdate = true;
     m_updateArgs = config_.readEntry("UpdateArgs");
@@ -141,15 +157,16 @@ void ExecExternalFetcher::readConfigHook(const KConfigGroup& config_) {
 void ExecExternalFetcher::search() {
   m_started = true;
 
-  if(request().key() != ExecUpdate && !m_args.contains(request().key())) {
-    myDebug() << "stopping: not an update and no matching argument for search key";
+  const auto keyIdx = m_argKeys.indexOf(request().key());
+  if(request().key() != ExecUpdate && keyIdx == -1) {
+    myDebug() << "Stopping: not an update and no matching argument for search key";
     stop();
     return;
   }
 
   if(request().key() == ExecUpdate) {
     // because the rowDelimiterString() is used below
-    QStringList args = FieldFormat::splitTable(request().value());
+    const QStringList args = FieldFormat::splitTable(request().value());
     startSearch(args);
     return;
   }
@@ -171,8 +188,8 @@ void ExecExternalFetcher::search() {
   if(!hasQuotes) {
     value = QLatin1Char('"') + value + QLatin1Char('"');
   }
-  QString args = m_args.value(request().key());
-  static const QRegularExpression rx(QLatin1String("(['\"])%1\\1"));
+  QString args = m_argValues.at(keyIdx);
+  static const QRegularExpression rx(QStringLiteral("(['\"])%1\\1"));
   args.replace(rx, QStringLiteral("%1"));
   startSearch(parseArguments(args.arg(value))); // replace %1 with search value
 }
@@ -191,7 +208,8 @@ void ExecExternalFetcher::startSearch(const QStringList& args_) {
   connect(m_process, finished, this, &ExecExternalFetcher::slotProcessExited);
   m_process->setOutputChannelMode(KProcess::SeparateChannels);
   m_process->setProgram(m_path, args_);
-  if(m_process && m_process->execute() < 0) {
+  m_process->start();
+  if(!m_process->waitForStarted()) {
     myDebug() << "process failed to start";
     stop();
   }
@@ -202,14 +220,17 @@ void ExecExternalFetcher::stop() {
     return;
   }
   if(m_process) {
-    m_process->kill();
+    if(m_process->state() != QProcess::NotRunning) {
+      myLog() << "Stopping external process";
+    }
+    m_process->terminate();
     m_process->deleteLater();
     m_process = nullptr;
   }
   m_data.clear();
   m_started = false;
   m_errors.clear();
-  emit signalDone(this);
+  Q_EMIT signalDone(this);
 }
 
 void ExecExternalFetcher::slotData() {
@@ -219,6 +240,7 @@ void ExecExternalFetcher::slotData() {
 void ExecExternalFetcher::slotError() {
   GUI::CursorSaver cs(Qt::ArrowCursor);
   QString msg = QString::fromLocal8Bit(m_process->readAllStandardError());
+  if(msg.isEmpty()) return;
   msg.prepend(source() + QLatin1String(": "));
   if(msg.endsWith(QChar::fromLatin1('\n'))) {
     msg.truncate(msg.length()-1);
@@ -228,9 +250,12 @@ void ExecExternalFetcher::slotError() {
 }
 
 void ExecExternalFetcher::slotProcessExited() {
-//  DEBUG_LINE;
+  if(!m_process) {
+    // process was stopped by the user or otherwise already completed
+    return;
+  }
   if(m_process->exitStatus() != QProcess::NormalExit || m_process->exitCode() != 0) {
-    myDebug() << source() << ": process did not exit successfully";
+    myLog() << source() << ": process did not exit successfully";
     if(!m_errors.isEmpty()) {
       message(m_errors.join(QChar::fromLatin1('\n')), MessageHandler::Error);
     }
@@ -242,7 +267,7 @@ void ExecExternalFetcher::slotProcessExited() {
   }
 
   if(m_data.isEmpty()) {
-    myDebug() << source() << ": no data";
+    myLog() << source() << ": no data returned";
     stop();
     return;
   }
@@ -258,34 +283,33 @@ void ExecExternalFetcher::slotProcessExited() {
   f.close();
 #endif
   Import::Format format = static_cast<Import::Format>(m_formatType > -1 ? m_formatType : Import::TellicoXML);
-  Import::Importer* imp = nullptr;
-  // only 4 formats re supported here
+  std::unique_ptr<Tellico::Import::Importer> imp;
+  // only these formats are supported here
   switch(format) {
     case Import::TellicoXML:
-      imp = new Import::TellicoImporter(text);
+      imp.reset(new Import::TellicoImporter(text));
       break;
 
     case Import::Bibtex:
-      imp = new Import::BibtexImporter(text);
+      imp.reset(new Import::BibtexImporter(text));
       break;
 
     case Import::MODS:
-      imp = new Import::XSLTImporter(text);
+      imp.reset(new Import::XSLTImporter(text));
       {
         QString xsltFile = DataFileRegistry::self()->locate(QStringLiteral("mods2tellico.xsl"));
         if(!xsltFile.isEmpty()) {
           QUrl u = QUrl::fromLocalFile(xsltFile);
-          static_cast<Import::XSLTImporter*>(imp)->setXSLTURL(u);
+          static_cast<Import::XSLTImporter*>(imp.get())->setXSLTURL(u);
         } else {
           myWarning() << "unable to find mods2tellico.xml!";
-          delete imp;
-          imp = nullptr;
+          imp.reset(nullptr);
         }
       }
       break;
 
     case Import::RIS:
-      imp = new Import::RISImporter(text);
+      imp.reset(new Import::RISImporter(text));
       break;
 
     default:
@@ -302,14 +326,11 @@ void ExecExternalFetcher::slotProcessExited() {
       message(imp->statusMessage(), MessageHandler::Status);
     }
     myDebug() << source() << ": no collection pointer";
-    delete imp;
     stop();
     return;
   }
 
-  delete imp;
   if(coll->entryCount() == 0) {
-//    myDebug() << "no results";
     stop();
     return;
   }
@@ -318,7 +339,7 @@ void ExecExternalFetcher::slotProcessExited() {
   foreach(Data::EntryPtr entry, entries) {
     FetchResult* r = new FetchResult(this, entry);
     m_entries.insert(r->uid, entry);
-    emit signalResultFound(r);
+    Q_EMIT signalResultFound(r);
   }
   stop(); // be sure to call this
 }
@@ -354,7 +375,7 @@ QString ExecExternalFetcher::defaultIcon() {
 
 ExecExternalFetcher::ConfigWidget::ConfigWidget(QWidget* parent_, const ExecExternalFetcher* fetcher_/*=0*/)
     : Fetch::ConfigWidget(parent_), m_deleteOnRemove(false) {
-  QGridLayout* l = new QGridLayout(optionsWidget());
+  auto l = new QGridLayout(optionsWidget());
   l->setSpacing(4);
   l->setColumnStretch(1, 10);
 
@@ -406,50 +427,54 @@ ExecExternalFetcher::ConfigWidget::ConfigWidget(QWidget* parent_, const ExecExte
 
   w = i18n("Select the search keys supported by the data source.");
   // in this string, the %1 is not a placeholder, it's an example
-  QString w2 = i18n("Add any arguments that may be needed. <b>%1</b> will be replaced by the search term."); // krazy:exclude=i18ncheckarg
-  QGroupBox* gbox = new QGroupBox(i18n("Arguments"), optionsWidget());
-  ++row;
-  l->addWidget(gbox, row, 0, 1, 2);
-  QGridLayout* gridLayout = new QGridLayout(gbox);
+  auto gbox = new QGroupBox(i18n("Arguments"), optionsWidget());
+  l->addWidget(gbox, ++row, 0, 1, 2);
+  auto gridLayout = new QGridLayout(gbox);
   gridLayout->setSpacing(2);
-  row = -1;
-  const Fetch::KeyMap keyMap = Fetch::Manager::self()->keyMap();
-  for(Fetch::KeyMap::ConstIterator it = keyMap.begin(); it != keyMap.end(); ++it) {
-    FetchKey key = it.key();
-    if(key == Raw) {
-      continue;
+
+  // the number of argument options is either 3 or the number of args known
+  // by the fetcher +1 (so the user can add additional)
+  const int maxRows = fetcher_ ? fetcher_->m_argKeys.size()+1 : MIN_ARG_CONFIG_COUNT;
+  for(int gridRow = 0; gridRow < maxRows; ++gridRow) {
+    auto combo = createComboBox(gbox);
+    gridLayout->addWidget(combo, gridRow, 0);
+    if(fetcher_ && gridRow < fetcher_->m_argKeys.size()) {
+      const auto key = fetcher_->m_argKeys.at(gridRow);
+      // allow for user-defined labels
+      if(key >= User1 && key < Raw) {
+        const auto label = fetcher_->userKeyLabel(key);
+        if(!label.isEmpty()) {
+          combo->addItem(label, key);
+        }
+      }
+      combo->setCurrentData(key);
+    } else if(gridRow < maxRows-1) { // set initial value for all but last
+      combo->setCurrentIndex(gridRow+1);
     }
-    QCheckBox* cb = new QCheckBox(it.value(), gbox);
-    gridLayout->addWidget(cb, ++row, 0);
-    m_cbDict.insert(key, cb);
-    GUI::LineEdit* le = new GUI::LineEdit(gbox);
-    le->setPlaceholderText(QStringLiteral("%1")); // for example
-    le->completionObject()->addItem(QStringLiteral("%1"));
-    gridLayout->addWidget(le, row, 1);
-    m_leDict.insert(key, le);
-    if(fetcher_ && fetcher_->m_args.contains(key)) {
-      cb->setChecked(true);
-      le->setEnabled(true);
-      le->setText(fetcher_->m_args.value(key));
-    } else {
-      cb->setChecked(false);
-      le->setEnabled(false);
+    // only make the last one user-editable
+    combo->setEditable(gridRow == maxRows-1);
+
+    auto le = createLineEdit(gbox);
+    gridLayout->addWidget(le, gridRow, 1);
+    if(fetcher_ && gridRow < fetcher_->m_argValues.size()) {
+      // an error state could have an empty user label, in which case don't set the value
+      if(!combo->currentText().isEmpty()) {
+        le->setText(fetcher_->m_argValues.at(gridRow));
+      }
     }
-    connect(cb, &QAbstractButton::toggled, le, &QWidget::setEnabled);
-    cb->setWhatsThis(w);
-    le->setWhatsThis(w2);
   }
+
   m_cbUpdate = new QCheckBox(i18n("Update"), gbox);
-  gridLayout->addWidget(m_cbUpdate, ++row, 0);
+  gridLayout->addWidget(m_cbUpdate, maxRows, 0);
   m_leUpdate = new GUI::LineEdit(gbox);
   m_leUpdate->setPlaceholderText(QStringLiteral("%{title}")); // for example
   m_leUpdate->completionObject()->addItem(QStringLiteral("%{title}"));
   m_leUpdate->completionObject()->addItem(QStringLiteral("%{isbn}"));
-  gridLayout->addWidget(m_leUpdate, row, 1);
+  gridLayout->addWidget(m_leUpdate, maxRows, 1);
   /* TRANSLATORS: Do not translate %{author}. */
-  w2 = i18n("<p>Enter the arguments which should be used to search for available updates to an entry.</p><p>"
-           "The format is the same as for fields with derived values, where field names "
-           "are contained inside braces, such as <i>%{author}</i>. See the documentation for details.</p>");
+  QString w2 = i18n("<p>Enter the arguments which should be used to search for available updates to an entry.</p><p>"
+                    "The format is the same as for fields with derived values, where field names "
+                    "are contained inside braces, such as <i>%{author}</i>. See the documentation for details.</p>");
   m_cbUpdate->setWhatsThis(w);
   m_leUpdate->setWhatsThis(w2);
   if(fetcher_ && fetcher_->m_canUpdate) {
@@ -483,38 +508,76 @@ ExecExternalFetcher::ConfigWidget::ConfigWidget(QWidget* parent_, const ExecExte
 }
 
 ExecExternalFetcher::ConfigWidget::~ConfigWidget() {
+//  As of 2/15/26, with KF 6.22 and 6.10.2, the KUrlRequester m_pathEdit variable
+  // causes a double-delete crash. It has the same widget parent as the other widgets
+  // so it's unclear why the crash, which only happens after opening the file dialog
+  // and selecting a URL. BUG 516054, and workaround to avoid the crash:
+  m_pathEdit->setParent(nullptr);
 }
 
 void ExecExternalFetcher::ConfigWidget::readConfig(const KConfigGroup& config_) {
   m_pathEdit->setUrl(QUrl::fromLocalFile(config_.readPathEntry("ExecPath", QString())));
-  QList<int> argKeys = config_.readEntry("ArgumentKeys", QList<int>());
-  QStringList argValues = config_.readEntry("Arguments", QStringList());
+  const QList<int> argKeys = config_.readEntry("ArgumentKeys", QList<int>());
+  const QStringList argValues = config_.readEntry("Arguments", QStringList());
   if(argKeys.count() != argValues.count()) {
-    myWarning() << "unequal number of arguments and keys";
+    myWarning() << "ConfigWidget is reading unequal number of arguments and keys";
   }
-  int n = qMin(argKeys.count(), argValues.count());
-  QMap<FetchKey, QString> args;
-  for(int i = 0; i < n; ++i) {
-    args[static_cast<FetchKey>(argKeys[i])] = argValues[i];
+  const int numValues = qMin(argKeys.count(), argValues.count());
+
+  const QList<int> userKeys = config_.readEntry("UserKeys", QList<int>());
+  const QStringList userLabels = config_.readEntry("UserKeyLabels", QStringList());
+
+  // guaranteed to not have empty widget list
+  auto gbox = static_cast<QWidget*>(m_argCombos.front()->parent());
+  auto l = static_cast<QGridLayout*>(gbox->layout());
+
+  // move the widgets for the "update" args if necessary
+  if(numValues > m_argCombos.size()) {
+    l->removeWidget(m_cbUpdate);
+    l->removeWidget(m_leUpdate);
   }
-  for(QList<int>::Iterator it = argKeys.begin(); it != argKeys.end(); ++it) {
-    if(*it == Raw) {
+
+  const Fetch::KeyMap keyMap = Fetch::Manager::self()->keyMap();
+  // if more rows of arguments are need
+  while(numValues > m_argCombos.size()) {
+    auto combo = createComboBox(gbox);
+    l->addWidget(combo, m_argEdits.size(), 0);
+
+    auto le = createLineEdit(gbox);
+    l->addWidget(le, m_argEdits.size(), 1);
+  }
+
+  for(int i = 0; i < numValues; ++i) {
+    const FetchKey key = static_cast<FetchKey>(argKeys.at(i));
+    if(key >= Raw) {
       continue;
     }
-    FetchKey key = static_cast<FetchKey>(*it);
-    QCheckBox* cb = m_cbDict[key];
-    QLineEdit* le = m_leDict[key];
-    if(cb && le) {
-      if(args.contains(key)) {
-        cb->setChecked(true);
-        le->setEnabled(true);
-        le->setText(args[key]);
+    auto combo = m_argCombos.at(i);
+    auto le = m_argEdits.at(i);
+    if(keyMap.contains(key) || (key >= User1 && key < Raw)) {
+      // allow for user-defined labels
+      if(key >= User1) {
+        const auto idx = userKeys.indexOf(key);
+        const auto label = userLabels.at(idx);
+        if(!label.isEmpty()) {
+          combo->addItem(label, key);
+        }
+      }
+      if(combo->setCurrentData(key)) {
+        le->setText(argValues.at(i));
       } else {
-        cb->setChecked(false);
-        le->setEnabled(false);
         le->clear();
       }
+    } else {
+      combo->setCurrentData(FetchFirst);
+      le->clear();
     }
+  }
+
+  if(numValues > m_argCombos.size()) {
+    const auto row = l->rowCount();
+    l->addWidget(m_cbUpdate, row, 0);
+    l->addWidget(m_leUpdate, row, 1);
   }
 
   if(config_.hasKey("UpdateArgs")) {
@@ -527,10 +590,10 @@ void ExecExternalFetcher::ConfigWidget::readConfig(const KConfigGroup& config_) 
     m_leUpdate->clear();
   }
 
-  int collType = config_.readEntry("CollectionType", -1);
+  const int collType = config_.readEntry("CollectionType", -1);
   m_collCombo->setCurrentType(collType);
 
-  int formatType = config_.readEntry("FormatType", -1);
+  const int formatType = config_.readEntry("FormatType", -1);
   m_formatCombo->setCurrentData(static_cast<Import::Format>(formatType));
   m_deleteOnRemove = config_.readEntry("DeleteOnRemove", false);
   m_name = config_.readEntry("Name");
@@ -538,21 +601,37 @@ void ExecExternalFetcher::ConfigWidget::readConfig(const KConfigGroup& config_) 
 }
 
 void ExecExternalFetcher::ConfigWidget::saveConfigHook(KConfigGroup& config_) {
-  QUrl u = m_pathEdit->url();
+  const QUrl u = m_pathEdit->url();
   if(!u.isEmpty()) {
-    config_.writePathEntry("ExecPath", u.path());
+    config_.writePathEntry("ExecPath", u.toLocalFile());
   }
-  QList<int> keys;
-  QStringList args;
-  QHash<int, QCheckBox*>::const_iterator it = m_cbDict.constBegin();
-  for( ; it != m_cbDict.constEnd(); ++it) {
-    if(it.value()->isChecked()) {
-      keys << it.key();
-      args << m_leDict[it.key()]->text();
+
+  QList<int> keys, userKeys;
+  QStringList args, userLabels;
+  for(int i = 0; i < m_argCombos.size(); ++i) {
+    // for user-added arguments, the data may be invalid
+    const auto data = m_argCombos.at(i)->currentData();
+    const auto label = m_argCombos.at(i)->currentText().trimmed();
+    const auto maybeKey = data.toInt();
+    // only select a User key if the label is not empty
+    const auto key = (maybeKey > 0 || label.isEmpty()) ? maybeKey : (User1 + userKeys.size());
+    const auto val = m_argEdits.at(i)->text();
+    if(key == Raw) { // if user tried to enter more custom labels than allowed
+      myWarning() << "Too many user-entered values, dropping" << val;
+    }
+    if(!val.isEmpty() && key > FetchFirst && key < Raw && !keys.contains(key)) {
+      keys << key;
+      args << val;
+      if(key >= User1) {
+        userKeys << key;
+        userLabels << label;
+      }
     }
   }
   config_.writeEntry("ArgumentKeys", keys);
   config_.writeEntry("Arguments", args);
+  config_.writeEntry("UserKeys", userKeys);
+  config_.writeEntry("UserKeyLabels", userLabels);
 
   if(m_cbUpdate->isChecked()) {
     config_.writeEntry("UpdateArgs", m_leUpdate->text());
@@ -579,4 +658,61 @@ void ExecExternalFetcher::ConfigWidget::removed() {
 
 QString ExecExternalFetcher::ConfigWidget::preferredName() const {
   return m_name.isEmpty() ? ExecExternalFetcher::defaultName() : m_name;
+}
+
+void ExecExternalFetcher::ConfigWidget::argTextEdited(const QString& text_) {
+  // if the text is not empty and its widget is in the last row, add a new row
+  auto lineEdit = qobject_cast<QLineEdit*>(sender());
+  Q_ASSERT(lineEdit);
+
+  const auto idx = m_argEdits.indexOf(lineEdit);
+  if(text_.isEmpty() || idx < m_argEdits.count()-1) { // last row
+    return;
+  }
+
+  auto gbox = static_cast<QWidget*>(lineEdit->parent());
+  auto l = static_cast<QGridLayout*>(gbox->layout());
+
+  const int newRow = m_argEdits.size();
+
+  l->removeWidget(m_cbUpdate);
+  l->removeWidget(m_leUpdate);
+
+  auto combo = createComboBox(gbox);
+  l->addWidget(combo, newRow, 0);
+
+  auto le = createLineEdit(gbox);
+  l->addWidget(le, newRow, 1);
+
+  const auto row = l->rowCount();
+  l->addWidget(m_cbUpdate, row, 0);
+  l->addWidget(m_leUpdate, row, 1);
+}
+
+Tellico::GUI::ComboBox* ExecExternalFetcher::ConfigWidget::createComboBox(QWidget* parent_) {
+  static const Fetch::KeyMap keyMap = Fetch::Manager::self()->keyMap();
+  static const QString w = i18n("Select the search keys supported by the data source.");
+  auto combo = new GUI::ComboBox(parent_);
+  combo->addItem(QString(), Fetch::FetchFirst);
+  for(auto it = keyMap.begin(); it != keyMap.end(); ++it) {
+    if(it.key() < User1) {
+      combo->addItem(it.value(), it.key());
+    }
+  }
+  combo->setEditable(true); // allow user-defined labels
+  combo->setWhatsThis(w);
+  m_argCombos << combo;
+  return combo;
+}
+
+Tellico::GUI::LineEdit* ExecExternalFetcher::ConfigWidget::createLineEdit(QWidget* parent_) {
+  /* TRANSLATORS: Do not translate %1. */
+  static const QString w = i18n("Add any arguments that may be needed. <b>%1</b> will be replaced by the search term."); // krazy:exclude=i18ncheckarg
+  auto lineEdit = new GUI::LineEdit(parent_);
+  lineEdit->setPlaceholderText(QStringLiteral("%1")); // for example
+  lineEdit->completionObject()->addItem(QStringLiteral("%1"));
+  lineEdit->setWhatsThis(w);
+  connect(lineEdit, &QLineEdit::textEdited, this, &ExecExternalFetcher::ConfigWidget::argTextEdited);
+  m_argEdits << lineEdit;
+  return lineEdit;
 }

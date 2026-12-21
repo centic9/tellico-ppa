@@ -29,7 +29,7 @@
 #include "../utils/isbnvalidator.h"
 #include "../utils/guiproxy.h"
 #include "../utils/string_utils.h"
-#include "../utils/mapvalue.h"
+#include "../utils/objvalue.h"
 #include "../core/filehandler.h"
 #include "../tellico_debug.h"
 
@@ -56,6 +56,7 @@ namespace {
 
 using namespace Tellico;
 using Tellico::Fetch::GoogleBookFetcher;
+using namespace Qt::Literals::StringLiterals;
 
 GoogleBookFetcher::GoogleBookFetcher(QObject* parent_)
     : Fetcher(parent_)
@@ -65,8 +66,7 @@ GoogleBookFetcher::GoogleBookFetcher(QObject* parent_)
   m_apiKey = Tellico::reverseObfuscate(GOOGLEBOOK_API_KEY);
 }
 
-GoogleBookFetcher::~GoogleBookFetcher() {
-}
+GoogleBookFetcher::~GoogleBookFetcher() = default;
 
 QString GoogleBookFetcher::source() const {
   return m_name.isEmpty() ? defaultName() : m_name;
@@ -82,7 +82,7 @@ bool GoogleBookFetcher::canFetch(int type) const {
 
 void GoogleBookFetcher::readConfigHook(const KConfigGroup& config_) {
   // allow an empty key if the config key does exist
-  m_apiKey = config_.readEntry("API Key", GOOGLEBOOK_API_KEY);
+  m_apiKey = config_.readEntry("API Key", Tellico::reverseObfuscate(GOOGLEBOOK_API_KEY));
 }
 
 void GoogleBookFetcher::search() {
@@ -93,14 +93,14 @@ void GoogleBookFetcher::search() {
 
 void GoogleBookFetcher::continueSearch() {
   m_started = true;
-  // we only split ISBN and LCCN values
+  // we only split ISBN values
   QStringList searchTerms;
   if(request().key() == ISBN) {
     searchTerms = FieldFormat::splitValue(request().value());
-  } else  {
+  } else {
     searchTerms += request().value();
   }
-  foreach(const QString& searchTerm, searchTerms) {
+  for(const auto& searchTerm : std::as_const(searchTerms)) {
     doSearch(searchTerm);
   }
   if(m_jobs.isEmpty()) {
@@ -114,7 +114,7 @@ void GoogleBookFetcher::doSearch(const QString& term_) {
   q.addQueryItem(QStringLiteral("maxResults"), QString::number(GOOGLEBOOK_MAX_RETURNS));
   q.addQueryItem(QStringLiteral("startIndex"), QString::number(m_start));
   q.addQueryItem(QStringLiteral("printType"), QStringLiteral("books"));
-  // we don't require a key, cause it might work without it
+  // we don't require a key as Google Book api does work without a key.
   if(!m_apiKey.isEmpty()) {
     q.addQueryItem(QStringLiteral("key"), m_apiKey);
   }
@@ -146,7 +146,7 @@ void GoogleBookFetcher::doSearch(const QString& term_) {
       return;
   }
   u.setQuery(q);
-//  myDebug() << "url:" << u;
+  myLog() << "Reading" << u.toDisplayString();
 
   QPointer<KIO::StoredTransferJob> job = KIO::storedGet(u, KIO::NoReload, KIO::HideProgressInfo);
   KJobWidgets::setWindow(job, GUI::Proxy::widget());
@@ -165,14 +165,14 @@ void GoogleBookFetcher::stop() {
   if(!m_started) {
     return;
   }
-  foreach(QPointer<KIO::StoredTransferJob> job, m_jobs) {
+  for(auto& job : std::as_const(m_jobs)) {
     if(job) {
       job->kill();
     }
   }
   m_jobs.clear();
   m_started = false;
-  emit signalDone(this);
+  Q_EMIT signalDone(this);
 }
 
 Tellico::Data::EntryPtr GoogleBookFetcher::fetchEntryHook(uint uid_) {
@@ -182,12 +182,20 @@ Tellico::Data::EntryPtr GoogleBookFetcher::fetchEntryHook(uint uid_) {
     return Data::EntryPtr();
   }
 
-  QString gbs = entry->field(QStringLiteral("gbs-link"));
+  const QString gbs = entry->field(QStringLiteral("gbs-link"));
   if(!gbs.isEmpty()) {
+    QUrl gbsUrl = QUrl::fromUserInput(gbs);
+    if(!m_apiKey.isEmpty()) {
+      QUrlQuery q;
+      q.addQueryItem(QStringLiteral("key"), m_apiKey);
+      gbsUrl.setQuery(q);
+    }
     // quiet
-    QByteArray data = FileHandler::readDataFile(QUrl::fromUserInput(gbs), true);
+    const QByteArray data = FileHandler::readDataFile(gbsUrl, true);
     QJsonDocument doc = QJsonDocument::fromJson(data);
-    populateEntry(entry, doc.object().toVariantMap());
+    if(!doc.isEmpty() && doc.isObject()) {
+      populateEntry(entry, doc.object());
+    }
   }
 
   const QString image_id = entry->field(QStringLiteral("cover"));
@@ -213,7 +221,7 @@ Tellico::Fetch::FetchRequest GoogleBookFetcher::updateRequest(Data::EntryPtr ent
   if(!isbn.isEmpty()) {
     return FetchRequest(ISBN, isbn);
   }
-  QString title = entry_->field(QStringLiteral("title"));
+  const QString title = entry_->field(QStringLiteral("title"));
   if(!title.isEmpty()) {
     return FetchRequest(Title, title);
   }
@@ -221,16 +229,16 @@ Tellico::Fetch::FetchRequest GoogleBookFetcher::updateRequest(Data::EntryPtr ent
 }
 
 void GoogleBookFetcher::slotComplete(KJob* job_) {
-  KIO::StoredTransferJob* job = static_cast<KIO::StoredTransferJob*>(job_);
-//  myDebug();
+  auto job = static_cast<KIO::StoredTransferJob*>(job_);
 
-  if(job->error()) {
+  const auto errCode = job->queryMetaData(QLatin1StringView("responsecode")).toInt();
+  if(job->error() && errCode != 429) {
     job->uiDelegate()->showErrorMessage();
     endJob(job);
     return;
   }
 
-  QByteArray data = job->data();
+  const auto data = job->data();
   if(data.isEmpty()) {
     myDebug() << "no data";
     endJob(job);
@@ -247,39 +255,46 @@ void GoogleBookFetcher::slotComplete(KJob* job_) {
   f.close();
 #endif
 
+  QJsonDocument doc = QJsonDocument::fromJson(data);
+  const auto result = doc.object();
+  m_total = result["totalItems"_L1].toInt();
+//  myDebug() << "total:" << m_total;
+
+  const auto resultList = result["items"_L1].toArray();
+  if(resultList.isEmpty()) {
+    const auto msg = result["error"_L1]["message"_L1].toString();
+    if(msg.isEmpty()) {
+      myDebug() << "no results";
+    } else {
+      message(msg, MessageHandler::Error);
+      myLog() << "GoogleBookFetcher -" << msg;
+    }
+    endJob(job);
+    return;
+  }
+
   Data::CollPtr coll(new Data::BookCollection(true));
   // always add the gbs-link for fetchEntryHook
   Data::FieldPtr field(new Data::Field(QStringLiteral("gbs-link"), QStringLiteral("GBS Link"), Data::Field::URL));
   field->setCategory(i18n("General"));
   coll->addField(field);
 
-  if(!coll->hasField(QStringLiteral("googlebook")) && optionalFields().contains(QStringLiteral("googlebook"))) {
-    Data::FieldPtr field(new Data::Field(QStringLiteral("googlebook"), i18n("Google Book Link"), Data::Field::URL));
+  const QString gbook = QStringLiteral("googlebook");
+  if(!coll->hasField(gbook) && optionalFields().contains(gbook)) {
+    Data::FieldPtr field(new Data::Field(gbook, i18n("Google Book Link"), Data::Field::URL));
     field->setCategory(i18n("General"));
     coll->addField(field);
   }
 
-  QJsonDocument doc = QJsonDocument::fromJson(data);
-  QVariantMap result = doc.object().toVariantMap();
-  m_total = result.value(QStringLiteral("totalItems")).toInt();
-//  myDebug() << "total:" << m_total;
-
-  QVariantList resultList = result.value(QStringLiteral("items")).toList();
-  if(resultList.isEmpty()) {
-    myDebug() << "no results";
-    endJob(job);
-    return;
-  }
-
-  foreach(const QVariant& result, resultList) {
+  for(const auto& result : resultList) {
   //  myDebug() << "found result:" << result;
 
     Data::EntryPtr entry(new Data::Entry(coll));
-    populateEntry(entry, result.toMap());
+    populateEntry(entry, result.toObject());
 
     FetchResult* r = new FetchResult(this, entry);
     m_entries.insert(r->uid, entry);
-    emit signalResultFound(r);
+    Q_EMIT signalResultFound(r);
   }
 
   m_start = m_entries.count();
@@ -287,34 +302,38 @@ void GoogleBookFetcher::slotComplete(KJob* job_) {
   endJob(job);
 }
 
-void GoogleBookFetcher::populateEntry(Data::EntryPtr entry, const QVariantMap& resultMap) {
+void GoogleBookFetcher::populateEntry(Data::EntryPtr entry, const QJsonObject& obj_) {
   if(entry->collection()->hasField(QStringLiteral("gbs-link"))) {
-    entry->setField(QStringLiteral("gbs-link"), mapValue(resultMap, "selfLink"));
+    entry->setField(QStringLiteral("gbs-link"), objValue(obj_, "selfLink"));
   }
 
-  const QVariantMap volumeMap = resultMap.value(QStringLiteral("volumeInfo")).toMap();
-  entry->setField(QStringLiteral("title"),     mapValue(volumeMap, "title"));
-  entry->setField(QStringLiteral("subtitle"),  mapValue(volumeMap, "subtitle"));
-  entry->setField(QStringLiteral("pub_year"),  mapValue(volumeMap, "publishedDate").left(4));
-  entry->setField(QStringLiteral("author"),    mapValue(volumeMap, "authors"));
+  const auto volObj = obj_["volumeInfo"_L1].toObject();
+  if(volObj.isEmpty()) {
+    myDebug() << "GoogleBooks: Volume object is empty";
+    return;
+  }
+  entry->setField(QStringLiteral("title"),     objValue(volObj, "title"));
+  entry->setField(QStringLiteral("subtitle"),  objValue(volObj, "subtitle"));
+  entry->setField(QStringLiteral("pub_year"),  objValue(volObj, "publishedDate").left(4));
+  entry->setField(QStringLiteral("author"),    objValue(volObj, "authors"));
   // workaround for bug, where publisher can be enclosed in quotes
-  QString pub = mapValue(volumeMap, "publisher");
+  QString pub = objValue(volObj, "publisher");
   if(pub.startsWith(QLatin1Char('"')) && pub.endsWith(QLatin1Char('"'))) {
     pub.chop(1);
     pub = pub.remove(0, 1);
   }
   entry->setField(QStringLiteral("publisher"), pub);
-  entry->setField(QStringLiteral("pages"),     mapValue(volumeMap, "pageCount"));
-  entry->setField(QStringLiteral("language"),  mapValue(volumeMap, "language"));
-  entry->setField(QStringLiteral("comments"),  mapValue(volumeMap, "description"));
+  entry->setField(QStringLiteral("pages"),     objValue(volObj, "pageCount"));
+  entry->setField(QStringLiteral("language"),  objValue(volObj, "language"));
+  entry->setField(QStringLiteral("comments"),  objValue(volObj, "description"));
 
-  const QStringList catList = volumeMap.value(QStringLiteral("categories")).toStringList();
+  const auto catList = volObj["categories"_L1].toArray();
   // google is going to give us a lot of categories
-  static const QRegularExpression slash(QLatin1String("\\s*/\\s*"));
+  static const QRegularExpression slash(QStringLiteral("\\s*/\\s*"));
   QStringList cleanCategories;
-  foreach(const QString& cat, catList) {
+  for(const auto& cat : catList) {
     // split them by the '/' character, too
-    cleanCategories += cat.split(slash);
+    cleanCategories += cat.toString().split(slash);
   }
   cleanCategories.sort();
   cleanCategories.removeDuplicates();
@@ -323,13 +342,14 @@ void GoogleBookFetcher::populateEntry(Data::EntryPtr entry, const QVariantMap& r
   entry->setField(QStringLiteral("keyword"), cleanCategories.join(FieldFormat::delimiterString()));
 
   QString isbn;
-  foreach(const QVariant& idVariant, volumeMap.value(QLatin1String("industryIdentifiers")).toList()) {
-    const QVariantMap idMap = idVariant.toMap();
-    if(mapValue(idMap, "type") == QLatin1String("ISBN_10")) {
-      isbn = mapValue(idMap, "identifier");
+  const auto idList = volObj["industryIdentifiers"_L1].toArray();
+  for(const auto& idVariant : idList) {
+    const auto idObj = idVariant.toObject();
+    if(objValue(idObj, "type") == QLatin1String("ISBN_10")) {
+      isbn = objValue(idObj, "identifier");
       break;
-    } else if(mapValue(idMap, "type") == QLatin1String("ISBN_13")) {
-      isbn = mapValue(idMap, "identifier");
+    } else if(objValue(idObj, "type") == QLatin1String("ISBN_13")) {
+      isbn = objValue(idObj, "identifier");
       // allow isbn10 to override, so don't break here
     }
   }
@@ -339,17 +359,17 @@ void GoogleBookFetcher::populateEntry(Data::EntryPtr entry, const QVariantMap& r
     entry->setField(QStringLiteral("isbn"), isbn);
   }
 
-  const QVariantMap imageMap = volumeMap.value(QStringLiteral("imageLinks")).toMap();
-  if(imageMap.contains(QStringLiteral("small"))) {
-    entry->setField(QStringLiteral("cover"), mapValue(imageMap, "small"));
-  } else if(imageMap.contains(QStringLiteral("thumbnail"))) {
-    entry->setField(QStringLiteral("cover"), mapValue(imageMap, "thumbnail"));
-  } else if(imageMap.contains(QStringLiteral("smallThumbnail"))) {
-    entry->setField(QStringLiteral("cover"), mapValue(imageMap, "smallThumbnail"));
+  const auto imageObj = volObj["imageLinks"_L1].toObject();
+  if(imageObj.contains("small"_L1)) {
+    entry->setField(QStringLiteral("cover"), objValue(imageObj, "small"));
+  } else if(imageObj.contains("thumbnail"_L1)) {
+    entry->setField(QStringLiteral("cover"), objValue(imageObj, "thumbnail"));
+  } else if(imageObj.contains("smallThumbnail"_L1)) {
+    entry->setField(QStringLiteral("cover"), objValue(imageObj, "smallThumbnail"));
   }
 
   if(optionalFields().contains(QStringLiteral("googlebook"))) {
-    entry->setField(QStringLiteral("googlebook"), mapValue(volumeMap, "infoLink"));
+    entry->setField(QStringLiteral("googlebook"), objValue(volObj, "infoLink"));
   }
 }
 
@@ -406,7 +426,7 @@ GoogleBookFetcher::ConfigWidget::ConfigWidget(QWidget* parent_, const GoogleBook
   // now add additional fields widget
   addFieldsWidget(GoogleBookFetcher::allOptionalFields(), fetcher_ ? fetcher_->optionalFields() : QStringList());
 
-  if(fetcher_ && fetcher_->m_apiKey != QLatin1String(GOOGLEBOOK_API_KEY)) {
+  if(fetcher_ && fetcher_->m_apiKey != Tellico::reverseObfuscate(GOOGLEBOOK_API_KEY)) {
     // only show the key if it is not the default Tellico one...
     // that way the user is prompted to apply for their own
     m_apiKeyEdit->setText(fetcher_->m_apiKey);
@@ -415,9 +435,8 @@ GoogleBookFetcher::ConfigWidget::ConfigWidget(QWidget* parent_, const GoogleBook
 
 void GoogleBookFetcher::ConfigWidget::saveConfigHook(KConfigGroup& config_) {
   QString apiKey = m_apiKeyEdit->text().trimmed();
-  if(!apiKey.isEmpty()) {
-    config_.writeEntry("API Key", apiKey);
-  }
+  // If the user provides empty string as apiKey, we will save it as is.
+  config_.writeEntry("API Key", apiKey);
 }
 
 QString GoogleBookFetcher::ConfigWidget::preferredName() const {

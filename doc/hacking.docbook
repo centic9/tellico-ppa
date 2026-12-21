@@ -272,7 +272,7 @@ The format of the field is given in the format attribute on the field element. <
 </para>
 
 <para>
-The settings for &appname; are saved in a file in the user's home folder, namely <filename>$<envar>KDEHOME</envar>/share/config/tellicorc</filename>. Within that file, settings are put in groups, which appear with bracketed names, such as [General Options]. To add a setting to the <emphasis>General Options</emphasis> group, find the line in the settings file with that group name. If it does not appear, then create it yourself by adding a line saying [General Options]. Then, the setting can be added underneath the group name.
+The settings for &appname; are saved in a file in the user's home folder, typically <filename>~/.config/tellicorc</filename>. Within that file, settings are put in groups, which appear with bracketed names, such as [General Options]. To add a setting to the <emphasis>General Options</emphasis> group, find the line in the settings file with that group name. If it does not appear, then create it yourself by adding a line saying [General Options]. Then, the setting can be added underneath the group name.
 </para>
 
 <sect2 id="hidden-general-options">
@@ -313,17 +313,10 @@ The maximum numbers of icons cached in memory may be changed with this setting. 
 </sect3>
 
 <sect3>
-<title>Example</title>
-<informalexample>
-<para><userinput>Max Icon Size=128</userinput></para>
-</informalexample>
-</sect3>
-
-<sect3>
 <title>Image Cache Size</title>
 
 <para>
-The maximum amount of memory in bytes used for caching all the images may be changed with this setting. The default value is 67108864.
+The maximum amount of memory in bytes used for caching all the images may be changed with this setting. The default value is 512 MiB.
 </para>
 </sect3>
 
@@ -332,6 +325,21 @@ The maximum amount of memory in bytes used for caching all the images may be cha
 <informalexample>
 <para><userinput>Image Cache Size=256000000</userinput></para>
 </informalexample>
+</sect3>
+
+<sect3>
+<title>Auto ISBN Formatting</title>
+
+<para>
+Tellico auto-formats ISBN values according to this setting. The default value is <emphasis>true</emphasis>.
+</para>
+</sect3>
+
+<sect3>
+  <title>Example</title>
+  <informalexample>
+    <para><userinput>Format ISBN=false</userinput></para>
+  </informalexample>
 </sect3>
 
 </sect2>
@@ -359,6 +367,49 @@ This setting is for the location of the lyxpipe for sending bibliographic citati
 </sect3>
 </sect2>
 
+<sect2 id="file-reader-options">
+<title>[File Reader Options]</title>
+
+<para>These settings should be placed in the <emphasis>File Reader Options</emphasis> group.</para>
+
+<sect3>
+<title>Preview Size</title>
+
+<para>This setting is for the maximum size of the generated file preview.</para>
+</sect3>
+
+<sect3>
+<title>Example</title>
+<informalexample>
+<para><userinput>Preview Size=523</userinput></para>
+</informalexample>
+</sect3>
+</sect2>
+
+<sect2 id="multi-disc-options">
+  <title>Multi-Disc Options</title>
+
+  <para>The <link linkend="musicbrainz">MusicBrainz</link>, <link linkend="discogs">Discogs</link>, and
+    <link linkend="itunes">iTunes</link> data sources can fetch multi-disc album information, specifying
+    which tracks each disc contains. By default, the track lists are inserted into separate field, one
+    for each disc. Prior to version 4.0, the track lists were combined. This option provides the pre-4.0
+    behavior on an individual data source level. Add it to each <emphasis>Data Source</emphasis> section
+    where it is desired.</para>
+
+  <sect3>
+    <title>Split Tracks By Disc</title>
+
+    <para>Setting this to <emphasis>false</emphasis> reverts to pre-4.0 behavior where the tracks are collapsed into a single track list.</para>
+  </sect3>
+
+  <sect3>
+    <title>Example</title>
+    <informalexample>
+      <para><userinput>Split Tracks By Disc=false</userinput></para>
+    </informalexample>
+  </sect3>
+</sect2>
+
 </sect1>
 
 <sect1 id="bibtex-translation">
@@ -377,14 +428,6 @@ When bibtex files are imported or exported, certain characters are translated be
 ]]>
 </programlisting>
 
-</sect1>
-
-<sect1 id="xslt-tricks">
-<title>XSLT Tricks</title>
-
-<para>
-Here are some tips for writing XSLT to parse &appname; &XML; data: (TBD).
-</para>
 </sect1>
 
 </chapter>

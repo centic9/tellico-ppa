@@ -36,12 +36,21 @@ private Q_SLOTS:
 
   void testHtml();
   void testHtmlTitle();
+  void testHtmlSorting();
   void testReportHtml();
   void testDirectoryNames();
   void testTemplatesTidy();
   void testTemplatesTidy_data();
+  void testTemplatesSemantic();
+  void testTemplatesSemantic_data();
+  void testHtmlValidation();
+  void testHtmlValidation_data();
   void testEntryTemplates();
   void testEntryTemplates_data();
+  void testPrinting();
+  void testLinkedImage();
+  void testNoFields();
+  void testNoTitle();
 };
 
 #endif

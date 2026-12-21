@@ -22,9 +22,8 @@
  *                                                                         *
  ***************************************************************************/
 
-#include <config.h> // for TELLICO_VERSION
-
 #include "colnectfetcher.h"
+#include "ratelimiter.h"
 #include "../collections/coincollection.h"
 #include "../collections/stampcollection.h"
 #include "../collections/comicbookcollection.h"
@@ -34,17 +33,18 @@
 #include "../gui/combobox.h"
 #include "../gui/lineedit.h"
 #include "../utils/guiproxy.h"
+#include "../utils/tellico_utils.h"
 #include "../entry.h"
 #include "../fieldformat.h"
-#include "../core/filehandler.h"
 #include "../tellico_debug.h"
 
 #include <KLocalizedString>
 #include <KConfigGroup>
-#include <KJob>
 #include <KJobUiDelegate>
 #include <KJobWidgets>
 #include <KIO/StoredTransferJob>
+#include <KCountryFlagEmojiIconEngine>
+#include <KLanguageName>
 
 #include <QLabel>
 #include <QFile>
@@ -53,19 +53,40 @@
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QJsonValue>
+#include <QJsonObject>
 #include <QRegularExpression>
-#include <QStandardPaths>
+#include <QApplicationStatic>
 
 #include <algorithm>
+
+using namespace Qt::Literals::StringLiterals;
+
+using Tellico::Fetch::RateLimiter;
 
 namespace {
   static const char* COLNECT_API_URL = "https://api.tellico-project.org/colnect";
 //  static const char* COLNECT_API_URL = "https://api.colnect.net";
   static const char* COLNECT_IMAGE_URL = "https://i.colnect.net";
   static const char* COLNECT_LINK_URL = "https://colnect.com";
+
+  QList<RateLimiter::Tier> colnectTiers() {
+    using namespace std::chrono_literals;
+    return {{u"daily"_s, 1000, 24h,
+        {u"x-ratelimit-limit"_s,
+         u"x-ratelimit-remaining"_s,
+         u"x-ratelimit-reset"_s,
+         RateLimiter::ResetFormat::UnixSeconds}}};
+  }
+
+  Q_APPLICATION_STATIC(RateLimiter,
+                       s_colnectRateLimiter,
+                       colnectTiers())
+
+  RateLimiter& colnectLimiter() {
+    return *s_colnectRateLimiter;
+  }
 }
 
-using namespace Tellico;
 using Tellico::Fetch::ColnectFetcher;
 
 ColnectFetcher::ColnectFetcher(QObject* parent_)
@@ -76,8 +97,7 @@ ColnectFetcher::ColnectFetcher(QObject* parent_)
     , m_lastCollType(-1) {
 }
 
-ColnectFetcher::~ColnectFetcher() {
-}
+ColnectFetcher::~ColnectFetcher() = default;
 
 QString ColnectFetcher::source() const {
   return m_name.isEmpty() ? defaultName() : m_name;
@@ -132,6 +152,8 @@ void ColnectFetcher::search() {
       myLog() << "Capturing year value from search string:" << m_year;
     }
   }
+  // now the search value can't continue a slash so swap for a space
+  value.replace(QLatin1Char('/'), QLatin1Char(' '));
 
   switch(collectionType()) {
     case Data::Collection::Coin:
@@ -162,6 +184,8 @@ void ColnectFetcher::search() {
         if(!m_year.isEmpty()) {
           if(collectionType() == Data::Collection::Coin) {
             query += QStringLiteral("/mint_year/");
+          } else if(collectionType() == Data::Collection::Card) {
+            query += QStringLiteral("/season/");
           } else {
             query += QStringLiteral("/year/");
           }
@@ -205,15 +229,15 @@ void ColnectFetcher::search() {
   }
 
   u.setPath(u.path() + query);
-  myLog() << "Reading" << u.toDisplayString();
+//  myLog() << "Reading" << u.toDisplayString();
 
   m_job = KIO::storedGet(u, KIO::NoReload, KIO::HideProgressInfo);
-  m_job->addMetaData(QLatin1String("SendUserAgent"), QLatin1String("true"));
-  m_job->addMetaData(QStringLiteral("UserAgent"),
-                     QStringLiteral("Tellico/%1 ( https://tellico-project.org )").arg(QStringLiteral(TELLICO_VERSION)));
-
+  Tellico::addUserAgent(m_job);
   KJobWidgets::setWindow(m_job, GUI::Proxy::widget());
   connect(m_job.data(), &KJob::result, this, &ColnectFetcher::slotComplete);
+  if(!colnectLimiter().addJob(m_job)) {
+    stop();
+  }
 }
 
 void ColnectFetcher::stop() {
@@ -225,7 +249,7 @@ void ColnectFetcher::stop() {
     m_job = nullptr;
   }
   m_started = false;
-  emit signalDone(this);
+  Q_EMIT signalDone(this);
 }
 
 Tellico::Data::EntryPtr ColnectFetcher::fetchEntryHook(uint uid_) {
@@ -239,14 +263,15 @@ Tellico::Data::EntryPtr ColnectFetcher::fetchEntryHook(uint uid_) {
   const QString id = entry->field(QStringLiteral("colnect-id"));
   if(!id.isEmpty()) {
     QUrl u(QString::fromLatin1(COLNECT_API_URL));
-    QString query(QLatin1Char('/') + m_locale + QStringLiteral("/item/cat/")
-                  + m_category + QStringLiteral("/id/") + id);
+    const QString query(QLatin1Char('/') + m_locale +
+                        QStringLiteral("/item/cat/") + m_category +
+                        QStringLiteral("/id/") + id);
     u.setPath(u.path() + query);
 //    myLog() << "Reading" << u.toDisplayString();
 
     QPointer<KIO::StoredTransferJob> job = KIO::storedGet(u, KIO::NoReload, KIO::HideProgressInfo);
     KJobWidgets::setWindow(job, GUI::Proxy::widget());
-    if(!job->exec()) {
+    if(!colnectLimiter().execJob(job)) {
       myDebug() << "Colnect item data:" << job->errorString() << u;
       return entry;
     }
@@ -298,18 +323,18 @@ Tellico::Fetch::FetchRequest ColnectFetcher::updateRequest(Data::EntryPtr entry_
 void ColnectFetcher::slotComplete(KJob* job_) {
   KIO::StoredTransferJob* job = static_cast<KIO::StoredTransferJob*>(job_);
 
-  if(job->error()) {
-    job->uiDelegate()->showErrorMessage();
+  const QByteArray data = job->data();
+  if(job->error() && data.isEmpty()) {
+    const auto msg = colnectLimiter().rateMessage();
+    if(msg.isEmpty()) {
+      job->uiDelegate()->showErrorMessage();
+    } else {
+      message(msg, MessageHandler::Warning);
+    }
     stop();
     return;
   }
 
-  const QByteArray data = job->data();
-  if(data.isEmpty()) {
-    myDebug() << "no data";
-    stop();
-    return;
-  }
   // see bug 319662. If fetcher is canceled, job is killed
   // if the pointer is retained, it gets double-deleted
   m_job = nullptr;
@@ -332,9 +357,14 @@ void ColnectFetcher::slotComplete(KJob* job_) {
     stop();
     return;
   }
-  QVariantList resultList = doc.array().toVariantList();
+  const QVariantList resultList = doc.array().toVariantList();
   if(resultList.isEmpty()) {
-    myLog() << "No results";
+    if(const auto obj = doc.object(); obj.contains("error"_L1)) {
+      myLog() << obj["error"_L1].toString();
+      message(obj["error"_L1].toString(), MessageHandler::Error);
+    } else {
+      myLog() << "No results";
+    }
     stop();
     return;
   }
@@ -386,21 +416,20 @@ void ColnectFetcher::slotComplete(KJob* job_) {
   }
 
   // if the first item in the array is a string, probably a single item result, possibly from a Raw query
-  if(!resultList.isEmpty() && resultList.at(0).canConvert<QString>()) {
+  if(resultList.at(0).canConvert<QString>()) {
     Data::EntryPtr entry(new Data::Entry(coll));
     populateEntry(entry, resultList);
 
     FetchResult* r = new FetchResult(this, entry);
     m_entries.insert(r->uid, entry);
-    emit signalResultFound(r);
+    Q_EMIT signalResultFound(r);
 
     stop();
     return;
   }
 
   // here, we have multiple results to loop through
-  myLog() << "Reading" << resultList.size() << "results";
-  foreach(const QVariant& result, resultList) {
+  for(const QVariant& result : resultList) {
     // be sure to check that the fetcher has not been stopped
     // crashes can occur if not
     if(!m_started) {
@@ -430,7 +459,7 @@ void ColnectFetcher::slotComplete(KJob* job_) {
 
     FetchResult* r = new FetchResult(this, entry);
     m_entries.insert(r->uid, entry);
-    emit signalResultFound(r);
+    Q_EMIT signalResultFound(r);
   }
 
   stop();
@@ -653,11 +682,11 @@ void ColnectFetcher::populateStampEntry(Data::EntryPtr entry_, const QVariantLis
       const QString prefix = code.section(QLatin1Char(':'), 0, 0).trimmed();
       const QString value = code.section(QLatin1Char(':'), 1, 1).trimmed();
       // 'SG' for Stanley Gibbons, 'Sc' for Scott, 'Mi' for Michel and 'Yv' for Yvert & Tellier.
-      if(prefix == QLatin1String("Sc")) {
+      if(prefix == "Sc"_L1) {
         entry_->setField(QStringLiteral("scott"), value);
-      } else if(prefix == QLatin1String("Sg") && optionalFields().contains(QStringLiteral("stanley-gibbons"))) {
+      } else if(prefix == "Sg"_L1 && optionalFields().contains(QStringLiteral("stanley-gibbons"))) {
         entry_->setField(QStringLiteral("stanley-gibbons"), value);
-      } else if(prefix == QLatin1String("Mi") && optionalFields().contains(QStringLiteral("michel"))) {
+      } else if(prefix == "Mi"_L1 && optionalFields().contains(QStringLiteral("michel"))) {
         entry_->setField(QStringLiteral("michel"), value);
       }
     }
@@ -675,7 +704,7 @@ void ColnectFetcher::populateComicEntry(Data::EntryPtr entry_, const QVariantLis
     entry_->setField(QStringLiteral("pub_year"), resultList_.at(idx).toString().left(4));
   }
 
-  static const QRegularExpression spaceCommaRx(QLatin1String("\\s*,\\s*"));
+  static const QRegularExpression spaceCommaRx(QStringLiteral("\\s*,\\s*"));
   auto hasSpace = [](const QString& s) {
     return s.contains(QLatin1Char(' '));
   };
@@ -740,7 +769,7 @@ void ColnectFetcher::populateCardEntry(Data::EntryPtr entry_, const QVariantList
     }
   }
 
-  idx = m_colnectFields.value(QStringLiteral("ZscCardPlayer"), -1);
+  idx = m_colnectFields.value(QStringLiteral("Players"), -1);
   if(idx > -1) {
     const int playerId = resultList_.at(idx).toInt();
     if(playerId > 0) {
@@ -751,7 +780,7 @@ void ColnectFetcher::populateCardEntry(Data::EntryPtr entry_, const QVariantList
     }
   }
 
-  idx = m_colnectFields.value(QStringLiteral("ZscCardTeam"), -1);
+  idx = m_colnectFields.value(QStringLiteral("Teams"), -1);
   if(idx > -1) {
     const int teamId = resultList_.at(idx).toInt();
     if(teamId > 0) {
@@ -794,24 +823,24 @@ void ColnectFetcher::populateGameEntry(Data::EntryPtr entry_, const QVariantList
   idx = m_colnectFields.value(QStringLiteral("Rating"), -1);
   if(idx > -1) {
     // can have both esrb and pegi rating
-    QStringList ratings = resultList_.at(idx).toString().split(QLatin1String("/"));
-    Q_FOREACH(QString rating, ratings) {
+    const auto ratings = resultList_.at(idx).toString().split(QLatin1Char('/'));
+    Q_FOREACH(auto rating, ratings) {
       rating = rating.simplified();
-      if(rating.startsWith(QLatin1String("ESRB"))) {
+      if(rating.startsWith("ESRB"_L1)) {
         rating = rating.mid(5);
         Data::GameCollection::EsrbRating esrb = Data::GameCollection::UnknownEsrb;
-        if(rating == QLatin1String("U"))         esrb = Data::GameCollection::Unrated;
-        else if(rating == QLatin1String("T"))    esrb = Data::GameCollection::Teen;
-        else if(rating == QLatin1String("E"))    esrb = Data::GameCollection::Everyone;
-        else if(rating == QLatin1String("E10+")) esrb = Data::GameCollection::Everyone10;
-        else if(rating == QLatin1String("EC"))   esrb = Data::GameCollection::EarlyChildhood;
-        else if(rating == QLatin1String("A"))    esrb = Data::GameCollection::Adults;
-        else if(rating == QLatin1String("M"))    esrb = Data::GameCollection::Mature;
-        else if(rating == QLatin1String("RP"))   esrb = Data::GameCollection::Pending;
+        if(rating == "U"_L1)         esrb = Data::GameCollection::Unrated;
+        else if(rating == "T"_L1)    esrb = Data::GameCollection::Teen;
+        else if(rating == "E"_L1)    esrb = Data::GameCollection::Everyone;
+        else if(rating == "E10+"_L1) esrb = Data::GameCollection::Everyone10;
+        else if(rating == "EC"_L1)   esrb = Data::GameCollection::EarlyChildhood;
+        else if(rating == "A"_L1)    esrb = Data::GameCollection::Adults;
+        else if(rating == "M"_L1)    esrb = Data::GameCollection::Mature;
+        else if(rating == "RP"_L1)   esrb = Data::GameCollection::Pending;
         if(esrb != Data::GameCollection::UnknownEsrb) {
           entry_->setField(QStringLiteral("certification"), Data::GameCollection::esrbRating(esrb));
         }
-      } else if(rating.startsWith(QLatin1String("PEGI")) && optionalFields().contains(QStringLiteral("pegi"))) {
+      } else if(rating.startsWith("PEGI"_L1) && optionalFields().contains(QStringLiteral("pegi"))) {
         static const QRegularExpression pegiRx(QStringLiteral("^PEGI \\d\\d?"));
         auto pegiMatch = pegiRx.match(rating);
         if(pegiMatch.hasMatch()) {
@@ -875,11 +904,11 @@ Tellico::StringHash ColnectFetcher::allOptionalFields() {
 //  $str = preg_replace('/[\s_]+/', '_', $str); # any space sequence becomes a single underscore
 //  $str = trim($str, '_'); # trim underscores
 QString ColnectFetcher::URLize(const QString& name_) {
-  QString slug = name_;
   static const QString underscore(QStringLiteral("_"));
   static const QRegularExpression htmlElements(QStringLiteral("&[^;]+;"));
   static const QRegularExpression toRemove(QStringLiteral("[.\"><\\:/?#\\[\\]@!$&'()*+,;=]"));
   static const QRegularExpression spaces(QStringLiteral("\\s"));
+  QString slug = name_;
   slug.replace(htmlElements, underscore);
   slug.remove(toRemove);
   slug.replace(spaces, underscore);
@@ -895,7 +924,7 @@ QString ColnectFetcher::imageUrl(const QString& name_, const QString& id_) {
   if(id == 0) return QString();
   QUrl u(QString::fromLatin1(COLNECT_IMAGE_URL));
   // uses 't' for thumbnail, use 'f' for full-size
-  u.setPath(QString::fromLatin1("/%1/%2/%3/%4.jpg")
+  u.setPath(QStringLiteral("/%1/%2/%3/%4.jpg")
                            .arg(m_imageSize == SmallImage ? QLatin1Char('t') : QLatin1Char('f'))
                            .arg(id / 1000)
                            .arg(id % 1000, 3, 10, QLatin1Char('0'))
@@ -907,12 +936,16 @@ QString ColnectFetcher::imageUrl(const QString& name_, const QString& id_) {
 void ColnectFetcher::readDataList() {
   QUrl u(QString::fromLatin1(COLNECT_API_URL));
   // Colnect API calls are encoded as a path
-  QString query(QLatin1Char('/') + m_locale + QStringLiteral("/fields/cat/") + m_category + QLatin1Char('/'));
+  const QString query(QLatin1Char('/') + m_locale +
+                      QStringLiteral("/field_titles/cat/") + m_category +
+                      QLatin1Char('/'));
   u.setPath(u.path() + query);
 //  myLog() << "Reading Colnect fields from" << u.toDisplayString();
 
+  auto job = KIO::storedGet(u, KIO::NoReload, KIO::HideProgressInfo);
+  const auto data = colnectLimiter().execJob(job) ? job->data() : QByteArray();
+
   QJsonParseError jsonError;
-  const QByteArray data = FileHandler::readDataFile(u, true);
   QJsonDocument doc = QJsonDocument::fromJson(data, &jsonError);
   if(doc.isNull()) {
     myDebug() << "null JSON document in colnect fields:" << jsonError.errorString();
@@ -933,12 +966,16 @@ void ColnectFetcher::readDataList() {
 void ColnectFetcher::readItemNames(const QByteArray& item_, const QString& filter_) {
   QUrl u(QString::fromLatin1(COLNECT_API_URL));
   // Colnect API calls are encoded as a path
-  QString query(QLatin1Char('/') + m_locale + QLatin1Char('/') + QLatin1String(item_) + QStringLiteral("/cat/") + m_category);
+  const QString query(QLatin1Char('/') + m_locale +
+                      QLatin1Char('/') + QLatin1String(item_) +
+                      QStringLiteral("/cat/") + m_category);
   u.setPath(u.path() + query + filter_);
-//  myLog() << "Reading item names from" << u.toDisplayString();
+//  myLog() << "Reading item names from" << (query + filter_);
+
+  auto job = KIO::storedGet(u, KIO::NoReload, KIO::HideProgressInfo);
+  const auto data = colnectLimiter().execJob(job) ? job->data() : QByteArray();
 
   QJsonParseError jsonError;
-  const QByteArray data = FileHandler::readDataFile(u, true);
   QJsonDocument doc = QJsonDocument::fromJson(data, &jsonError);
   if(doc.isNull()) {
     myDebug() << "null JSON document in colnect results:" << jsonError.errorString();
@@ -972,21 +1009,20 @@ ColnectFetcher::ConfigWidget::ConfigWidget(QWidget* parent_, const ColnectFetche
   l->addWidget(label, ++row, 0);
   m_langCombo = new GUI::ComboBox(optionsWidget());
 
-#define LANG_ITEM(NAME, CY, ISO) \
-  m_langCombo->addItem(QIcon(QStandardPaths::locate(QStandardPaths::GenericDataLocation,                       \
-                                                    QStringLiteral("kf5/locale/countries/" CY "/flag.png"))), \
-                       i18nc("Language", NAME),                                                                \
-                       QLatin1String(ISO));
-  LANG_ITEM("English", "us", "en");
-  LANG_ITEM("French",  "fr", "fr");
-  LANG_ITEM("German",  "de", "de");
-  LANG_ITEM("Spanish", "es", "es");
+#define LANG_ITEM(CY, ISO) \
+  m_langCombo->addItem(QIcon(new KCountryFlagEmojiIconEngine(QStringLiteral(CY))), \
+                       KLanguageName::nameForCode(QStringLiteral(ISO)),            \
+                       QStringLiteral(ISO));
+  LANG_ITEM("us", "en");
+  LANG_ITEM("fr", "fr");
+  LANG_ITEM("de", "de");
+  LANG_ITEM("es", "es");
 #undef LANG_ITEM
 
   // instead of trying to include all possible languages offered by Colnect
   // allow the user to enter it
   m_langCombo->setEditable(true);
-  QRegularExpression rx(QLatin1String("\\w\\w")); // only 2 characters
+  QRegularExpression rx(QStringLiteral("\\w\\w")); // only 2 characters
   QRegularExpressionValidator* val = new QRegularExpressionValidator(rx, this);
   m_langCombo->setValidator(val);
 
@@ -1044,9 +1080,9 @@ void ColnectFetcher::ConfigWidget::saveConfigHook(KConfigGroup& config_) {
 }
 
 QString ColnectFetcher::ConfigWidget::preferredName() const {
-  return QString::fromLatin1("Colnect (%1)").arg(m_langCombo->currentText());
+  return QStringLiteral("Colnect (%1)").arg(m_langCombo->currentText());
 }
 
 void ColnectFetcher::ConfigWidget::slotLangChanged() {
-  emit signalName(preferredName());
+  Q_EMIT signalName(preferredName());
 }

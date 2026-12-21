@@ -123,7 +123,7 @@ ImageWidget::ImageWidget(QWidget* parent_) : QWidget(parent_), m_editMenu(nullpt
   connect(m_edit, &QAbstractButton::clicked, this, &ImageWidget::slotEditImage);
   boxLayout->addWidget(m_edit);
 
-  KConfigGroup config(KSharedConfig::openConfig(), QLatin1String("EditImage"));
+  KConfigGroup config(KSharedConfig::openConfig(), QStringLiteral("EditImage"));
   QString editor = config.readEntry("editor");
   m_editMenu = new QMenu(this);
   QActionGroup* grp = new QActionGroup(this);
@@ -170,7 +170,7 @@ ImageWidget::ImageWidget(QWidget* parent_) : QWidget(parent_), m_editMenu(nullpt
 
 ImageWidget::~ImageWidget() {
   if(m_editor) {
-    KConfigGroup config(KSharedConfig::openConfig(), QLatin1String("EditImage"));
+    KConfigGroup config(KSharedConfig::openConfig(), QStringLiteral("EditImage"));
     config.writeEntry("editor", m_editor->name());
   }
 }
@@ -184,7 +184,7 @@ void ImageWidget::setImage(const QString& id_) {
   m_pixmap = ImageFactory::pixmap(id_, MAX_UNSCALED_WIDTH, MAX_UNSCALED_HEIGHT);
   const bool link = ImageFactory::imageInfo(id_).linkOnly;
   m_cbLinkOnly->setChecked(link);
-  m_cbLinkOnly->setEnabled(link); // user can't make a non;-linked image a linked image, so disable if not linked
+  m_cbLinkOnly->setEnabled(link); // user can't make a non-linked image a linked image, so disable if not linked
   m_edit->setEnabled(true);
   // if we're using a link, then the original URL _is_ the id
   m_originalURL = link ? QUrl(id_) : QUrl();
@@ -212,7 +212,7 @@ void ImageWidget::slotClear() {
   m_edit->setEnabled(false);
   update();
   if(!wasEmpty) {
-    emit signalModified();
+    Q_EMIT signalModified();
   }
 }
 
@@ -296,11 +296,7 @@ void ImageWidget::slotScanImage() {
     m_saneDlg->addPage(m_saneWidget, QString());
     m_saneDlg->setStandardButtons(QDialogButtonBox::Cancel);
     m_saneDlg->setAttribute(Qt::WA_DeleteOnClose, false);
-#if KSANE_VERSION < QT_VERSION_CHECK(21,8,0)
-    connect(m_saneWidget.data(), &KSaneIface::KSaneWidget::imageReady,
-#else
     connect(m_saneWidget.data(), &KSaneIface::KSaneWidget::scannedImageReady,
-#endif
             this, &ImageWidget::imageReady);
     connect(m_saneDlg.data(), &QDialog::rejected,
             this, &ImageWidget::cancelScan);
@@ -323,17 +319,10 @@ void ImageWidget::slotScanImage() {
 }
 
 #ifdef HAVE_KSANE
-#if KSANE_VERSION < QT_VERSION_CHECK(21,8,0)
-void ImageWidget::imageReady(QByteArray& data, int w, int h, int bpl, int f) {
-#else
 void ImageWidget::imageReady(const QImage& scannedImage) {
-#endif
    if(!m_saneWidget) {
      return;
    }
-#if KSANE_VERSION < QT_VERSION_CHECK(21,8,0)
-   QImage scannedImage = m_saneWidget->toQImage(data, w, h, bpl, static_cast<KSaneIface::KSaneWidget::ImageFormat>(f));
-#endif
 
   QTemporaryFile temp(QDir::tempPath() + QLatin1String("/tellico_XXXXXX") + QLatin1String(".png"));
   if(temp.open()) {
@@ -392,7 +381,7 @@ void ImageWidget::slotFinished() {
     m_originalURL.clear(); // don't allow linking to a temporary
     m_cbLinkOnly->setEnabled(false);
   }
-  m_waitDlg->close();
+  if(m_waitDlg) m_waitDlg->close();
 }
 
 void ImageWidget::slotEditMenu(QAction* action) {
@@ -407,8 +396,8 @@ void ImageWidget::slotLinkOnlyClicked() {
   }
 
   const bool link = m_cbLinkOnly->isChecked();
-  // if the user is trying to link and can't before there's no information about the url
-  // then let him know that
+  // if the user is trying to link and can't because there's no information about the url
+  // then send a message
   if(link && m_originalURL.isEmpty()) {
     KMessageBox::error(this, i18n("Saving a link is only possible for newly added images."));
     m_cbLinkOnly->setChecked(false);
@@ -422,7 +411,7 @@ void ImageWidget::slotLinkOnlyClicked() {
   const QString& id = ImageFactory::addImage(m_originalURL, false, QUrl(), link);
   // same image, so no need to call setImage
   m_imageID = id;
-  emit signalModified();
+  Q_EMIT signalModified();
 }
 
 void ImageWidget::mousePressEvent(QMouseEvent* event_) {
@@ -472,7 +461,7 @@ void ImageWidget::dropEvent(QDropEvent* event_) {
     const QString& id = ImageFactory::addImage(qvariant_cast<QPixmap>(imageData), QStringLiteral("PNG"));
     if(!id.isEmpty() && id != m_imageID) {
       setImage(id);
-      emit signalModified();
+      Q_EMIT signalModified();
     }
     event_->acceptProposedAction();
   } else if(event_->mimeData()->hasText()) {
@@ -492,7 +481,7 @@ void ImageWidget::loadImage(const QUrl& url_) {
   const QString& id = ImageFactory::addImage(url_, false, QUrl(), link);
   if(id != m_imageID) {
     setImage(id);
-    emit signalModified();
+    Q_EMIT signalModified();
   }
   // at the end, cause setImage() resets it
   m_originalURL = url_;
@@ -502,11 +491,7 @@ void ImageWidget::loadImage(const QUrl& url_) {
 void ImageWidget::cancelScan() {
 #ifdef HAVE_KSANE
   if(m_saneWidget) {
-#if KSANE_VERSION < QT_VERSION_CHECK(22,4,0)
-    m_saneWidget->scanCancel();
-#else
     m_saneWidget->cancelScan();
-#endif
   }
 #endif
 }

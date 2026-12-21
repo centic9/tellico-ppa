@@ -57,9 +57,11 @@
 using namespace Tellico;
 using Tellico::ExportDialog;
 
-ExportDialog::ExportDialog(Tellico::Export::Format format_, Tellico::Data::CollPtr coll_, QWidget* parent_)
-    : QDialog(parent_),
-      m_format(format_), m_coll(coll_), m_exporter(exporter(format_, coll_)) {
+ExportDialog::ExportDialog(Tellico::Export::Format format_, Tellico::Data::CollPtr coll_, const QUrl& baseUrl_, QWidget* parent_)
+  : QDialog(parent_),
+    m_format(format_),
+    m_coll(coll_),
+    m_exporter(exporter(format_, coll_, baseUrl_)) {
   setModal(true);
   setWindowTitle(i18n("Export Options"));
 
@@ -108,8 +110,8 @@ ExportDialog::ExportDialog(Tellico::Export::Format format_, Tellico::Data::CollP
   vlay2->addWidget(m_encodeLocale);
 
   if(localeName == QByteArray("UTF-8")) {
-    m_encodeUTF8->setEnabled(false);
-    m_encodeLocale->setChecked(true);
+    m_encodeUTF8->setChecked(true);
+    m_encodeLocale->setEnabled(false);
   }
 
   QButtonGroup* bg = new QButtonGroup(widget);
@@ -145,12 +147,16 @@ ExportDialog::~ExportDialog() {
   m_exporter = nullptr;
 }
 
-QString ExportDialog::fileFilter() {
+QString ExportDialog::fileFilter() const {
   return m_exporter ? m_exporter->fileFilter() : QString();
 }
 
+QString ExportDialog::defaultFileExtension() const {
+  return m_exporter ? m_exporter->defaultFileExtension() : QString();
+}
+
 void ExportDialog::readOptions() {
-  KConfigGroup config(KSharedConfig::openConfig(), QLatin1String("ExportOptions"));
+  KConfigGroup config(KSharedConfig::openConfig(), QStringLiteral("ExportOptions"));
   bool format = config.readEntry("FormatFields", false);
   m_formatFields->setChecked(format);
   bool selected = config.readEntry("ExportSelectedOnly", false);
@@ -168,28 +174,28 @@ void ExportDialog::slotSaveOptions() {
   // each exporter sets its own group
   m_exporter->saveOptions(config);
 
-  KConfigGroup configGroup(config, QLatin1String("ExportOptions"));
+  KConfigGroup configGroup(config, QStringLiteral("ExportOptions"));
   configGroup.writeEntry("FormatFields", m_formatFields->isChecked());
   configGroup.writeEntry("ExportSelectedOnly", m_exportSelected->isChecked());
   configGroup.writeEntry("EncodeUTF8", m_encodeUTF8->isChecked());
 }
 
 // static
-Tellico::Export::Exporter* ExportDialog::exporter(Tellico::Export::Format format_, Data::CollPtr coll_) {
+Tellico::Export::Exporter* ExportDialog::exporter(Tellico::Export::Format format_, Data::CollPtr coll_, const QUrl& baseUrl_) {
   Export::Exporter* exporter = nullptr;
 
   switch(format_) {
     case Export::TellicoXML:
-      exporter = new Export::TellicoXMLExporter(coll_);
+      exporter = new Export::TellicoXMLExporter(coll_, baseUrl_);
       break;
 
     case Export::TellicoZip:
-      exporter = new Export::TellicoZipExporter(coll_);
+      exporter = new Export::TellicoZipExporter(coll_, baseUrl_);
       break;
 
     case Export::HTML:
       {
-        Export::HTMLExporter* htmlExp = new Export::HTMLExporter(coll_);
+        Export::HTMLExporter* htmlExp = new Export::HTMLExporter(coll_, baseUrl_);
         htmlExp->setGroupBy(Controller::self()->expandedGroupBy());
         htmlExp->setSortTitles(Controller::self()->sortTitles());
         htmlExp->setColumns(Controller::self()->visibleColumns());
@@ -210,7 +216,7 @@ Tellico::Export::Exporter* ExportDialog::exporter(Tellico::Export::Format format
       break;
 
     case Export::XSLT:
-      exporter = new Export::XSLTExporter(coll_);
+      exporter = new Export::XSLTExporter(coll_, baseUrl_);
       break;
 
     case Export::Alexandria:
@@ -218,11 +224,11 @@ Tellico::Export::Exporter* ExportDialog::exporter(Tellico::Export::Format format
       break;
 
     case Export::ONIX:
-      exporter = new Export::ONIXExporter(coll_);
+      exporter = new Export::ONIXExporter(coll_, baseUrl_);
       break;
 
     case Export::GCstar:
-      exporter = new Export::GCstarExporter(coll_);
+      exporter = new Export::GCstarExporter(coll_, baseUrl_);
       break;
 
     default:
@@ -271,7 +277,9 @@ bool ExportDialog::exportURL(const QUrl& url_/*=QUrl()*/) const {
 
   m_exporter->setOptions(opt);
 
-  return m_exporter->exec();
+  const bool ret = m_exporter->exec();
+  if(ret) myLog() << "successfully exported to" << url_.toDisplayString();
+  return ret;
 }
 
 // static
@@ -287,12 +295,13 @@ Tellico::Export::Target ExportDialog::exportTarget(Tellico::Export::Format forma
 }
 
 // static
-bool ExportDialog::exportCollection(Data::CollPtr coll_, Data::EntryList entries_, Export::Format format_, const QUrl& url_) {
-  QScopedPointer<Export::Exporter> exp(exporter(format_, coll_));
-  exp->setURL(url_);
+bool ExportDialog::exportCollection(Data::CollPtr coll_, Data::EntryList entries_, Export::Format format_,
+                                    const QUrl& baseUrl_, const QUrl& targetUrl_) {
+  QScopedPointer<Export::Exporter> exp(exporter(format_, coll_, baseUrl_));
+  exp->setURL(targetUrl_);
   exp->setEntries(entries_);
 
-  KConfigGroup config(KSharedConfig::openConfig(), QLatin1String("ExportOptions"));
+  KConfigGroup config(KSharedConfig::openConfig(), QStringLiteral("ExportOptions"));
   long options = 0;
   if(config.readEntry("FormatFields", false)) {
     options |= Export::ExportFormatted;

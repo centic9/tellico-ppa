@@ -32,6 +32,7 @@
 #include "entryview.h"
 #include "utils/isbnvalidator.h"
 #include "utils/upcvalidator.h"
+#include "utils/lccnvalidator.h"
 #include "tellico_kernel.h"
 #include "core/filehandler.h"
 #include "collection.h"
@@ -74,6 +75,9 @@
 #include <QFileDialog>
 #include <QStatusBar>
 #include <QScreen>
+#include <QWindow>
+
+#include <algorithm> // Required for std::find_if
 
 namespace {
   static const int FETCH_MIN_WIDTH = 600;
@@ -132,6 +136,7 @@ FetchDialog::FetchDialog(QWidget* parent_)
     , m_started(false)
     , m_resultCount(0)
     , m_treeWasResized(false)
+    , m_canSearchMultiple(true)
     , m_barcodePreview(nullptr)
     , m_barcodeRecognitionThread(nullptr) {
   setModal(false);
@@ -222,12 +227,7 @@ FetchDialog::FetchDialog(QWidget* parent_)
   foreach(Fetch::Fetcher::Ptr fetcher, sources) {
     m_sourceCombo->addItem(Fetch::Manager::self()->fetcherIcon(fetcher.data()), fetcher->source());
   }
-#if (QT_VERSION < QT_VERSION_CHECK(5, 14, 0))
-  void (QComboBox::* activatedString)(const QString&) = &QComboBox::activated;
-  connect(m_sourceCombo, activatedString, this, &FetchDialog::slotSourceChanged);
-#else
   connect(m_sourceCombo, &QComboBox::textActivated, this, &FetchDialog::slotSourceChanged);
-#endif
   m_sourceCombo->setWhatsThis(i18n("Select the database to search"));
 
   // for whatever reason, the dialog window could get shrunk and truncate the text
@@ -262,16 +262,9 @@ FetchDialog::FetchDialog(QWidget* parent_)
                                   "will fetch the complete entry and show it in the view below."));
 
   m_entryView = new EntryView(split);
-  // don't bother creating funky gradient images for compact view
-  m_entryView->setUseGradientImages(false);
-  // set the xslt file AFTER setting the gradient image option
   m_entryView->setXSLTFile(QStringLiteral("Compact.xsl"));
   m_entryView->addXSLTStringParam("skip-fields", "id,mdate,cdate");
-  m_entryView->
-#ifdef USE_KHTML
-               view()->
-#endif
-               setWhatsThis(i18n("An entry may be shown here before adding it to the "
+  m_entryView->setWhatsThis(i18n("An entry may be shown here before adding it to the "
                                  "current collection by selecting it in the list above"));
 
   QWidget* box3 = new QWidget(mainWidget);
@@ -326,9 +319,11 @@ FetchDialog::FetchDialog(QWidget* parent_)
   setMinimumWidth(qMax(minimumWidth(), qMax(FETCH_MIN_WIDTH, minimumSizeHint().width())));
   setStatus(i18n("Ready."));
 
-  KConfigGroup config(KSharedConfig::openConfig(), QLatin1String("Fetch Dialog Options"));
-  QList<int> splitList = config.readEntry("Splitter Sizes", QList<int>());
-  if(!splitList.empty()) {
+  KConfigGroup config(KSharedConfig::openConfig(), QStringLiteral("Fetch Dialog Options"));
+  const auto splitList = config.readEntry("Splitter Sizes", QList<int>());
+  if(splitList.empty()) {
+    split->setSizes({3000, 5000}); // default to 3:5 ratio
+  } else {
     split->setSizes(splitList);
   }
 
@@ -371,7 +366,7 @@ FetchDialog::~FetchDialog() {
   // no additional entries to check images to keep though
   Data::Document::self()->removeImagesNotInCollection(entriesToCheck, Data::EntryList());
 
-  KConfigGroup config(KSharedConfig::openConfig(), QLatin1String("Fetch Dialog Options"));
+  KConfigGroup config(KSharedConfig::openConfig(), QStringLiteral("Fetch Dialog Options"));
   KWindowConfig::saveWindowSize(windowHandle(), config);
 
   config.writeEntry("Splitter Sizes", static_cast<QSplitter*>(m_treeWidget->parentWidget())->sizes());
@@ -477,9 +472,7 @@ void FetchDialog::fetchDone(bool checkISBN_) {
   }
 
   const Fetch::FetchKey key = static_cast<Fetch::FetchKey>(m_keyCombo->currentData().toInt());
-  // no way to currently check EAN/UPC values for non-book items
-  if(m_collType & (Data::Collection::Book | Data::Collection::Bibtex) &&
-     m_multipleISBN->isChecked() &&
+  if(m_multipleISBN->isChecked() &&
      (key == Fetch::ISBN || key == Fetch::UPC)) {
     QStringList searchValues = FieldFormat::splitValue(m_oldSearch.simplified());
     QStringList resultValues;
@@ -487,14 +480,16 @@ void FetchDialog::fetchDone(bool checkISBN_) {
     for(int i = 0; i < m_treeWidget->topLevelItemCount(); ++i) {
       resultValues << static_cast<FetchResultItem*>(m_treeWidget->topLevelItem(i))->m_result->isbn;
     }
+    resultValues.removeDuplicates();
+    resultValues.removeOne(QString()); // don't count not having a value
     // Google Book Search can have an error, returning a different ISBN in the initial search
-    // than the one returned by fetchEntryHook(). As a small workaround, if only a single ISBN value
-    // is in the search term, then don't show
-    if(searchValues.count() > 1) {
+    // than the one returned by fetchEntryHook(). Only show if multiple values were searched AND
+    // some but not all results were found
+    if(searchValues.count() > 1 && !resultValues.isEmpty()) {
       const QStringList valuesNotFound = ISBNValidator::listDifference(searchValues, resultValues);
       if(!valuesNotFound.isEmpty()) {
         KMessageBox::informationList(this,
-                                     i18n("No results were found for the following ISBN values:"),
+                                     i18n("No results were found for the following values:"),
                                      valuesNotFound,
                                      i18n("No Results"));
       }
@@ -524,7 +519,9 @@ void FetchDialog::slotResultFound(Tellico::Fetch::FetchResult* result_) {
       if(w1 < w1rec || w2 < w2rec) {
         const int w3new = qMin(w3, w3rec);
         const int diff = wt - w0 - w1 - w2 - w3new;
-        const int w1new = qBound(w1, w1rec, w1 + diff/2 - 4);
+        const int tmp = w1 + diff/2 - 4;
+        const int w1new = tmp < w1 ? qBound(tmp, w1rec, w1)
+                                   : qBound(w1, w1rec, tmp);
         const int w2new = w2 < w2rec ? qBound(w2, wt - w0 - w1new - w3new, w2rec)
                                      : qBound(w2rec, wt - w0 - w1new - w3new, w2);
         m_treeWidget->setColumnWidth(1, w1new);
@@ -651,9 +648,13 @@ void FetchDialog::stopProgress() {
 }
 
 void FetchDialog::slotInit() {
+  const QSize availableSize = windowHandle()->screen()->availableSize();
+  windowHandle()->resize(qMin(800, int(availableSize.width() * 0.5)),
+                         qMin(800, int(availableSize.height() * 0.7))); // default size
+
   // do this in the singleShot slot so it works
   // see note in entryeditdialog.cpp (Feb 2017)
-  KConfigGroup config(KSharedConfig::openConfig(), QLatin1String("Fetch Dialog Options"));
+  KConfigGroup config(KSharedConfig::openConfig(), QStringLiteral("Fetch Dialog Options"));
   KWindowConfig::restoreWindowSize(windowHandle(), config);
 
   if(!Fetch::Manager::self()->canFetch(Data::Document::self()->collection()->type())) {
@@ -682,23 +683,32 @@ void FetchDialog::slotInit() {
 }
 
 void FetchDialog::slotKeyChanged(int idx_) {
-  int key = m_keyCombo->itemData(idx_).toInt();
+  const int key = m_keyCombo->itemData(idx_).toInt();
   if(key == Fetch::ISBN || key == Fetch::UPC || key == Fetch::LCCN) {
-    m_multipleISBN->setEnabled(true);
+    if(!m_canSearchMultiple) {
+      m_multipleISBN->setChecked(false); // uncheck if not allowed
+    }
+    m_multipleISBN->setEnabled(m_canSearchMultiple);
     if(key == Fetch::ISBN) {
       m_valueLineEdit->setValidator(new ISBNValidator(this));
-    } else {
-      UPCValidator* upc = new UPCValidator(this);
+    } else if(key == Fetch::UPC) {
+      auto upc = new UPCValidator(this);
       connect(upc, &UPCValidator::signalISBN, this, &FetchDialog::slotUPC2ISBN);
       m_valueLineEdit->setValidator(upc);
       // only want to convert to ISBN if ISBN is accepted by the fetcher
-      Fetch::KeyMap map = Fetch::Manager::self()->keyMap(m_sourceCombo->currentText());
-      upc->setCheckISBN(map.contains(Fetch::ISBN));
+      const auto currentSource = m_sourceCombo->currentText();
+      foreach(auto fetcher, Fetch::Manager::self()->fetchers()) {
+        if(fetcher->source() == currentSource && fetcher->canSearch(Fetch::ISBN)) {
+          upc->setCheckISBN(true);
+          break;
+        }
+      }
+    } else if(key == Fetch::LCCN) {
+      m_valueLineEdit->setValidator(new LCCNValidator(this));
     }
   } else {
     m_multipleISBN->setChecked(false);
     m_multipleISBN->setEnabled(false);
-//    slotMultipleISBN(false);
     m_valueLineEdit->setValidator(nullptr);
   }
 
@@ -710,11 +720,30 @@ void FetchDialog::slotKeyChanged(int idx_) {
 }
 
 void FetchDialog::slotSourceChanged(const QString& source_) {
-  int curr = m_keyCombo->currentData().toInt();
+  auto fetchers = Fetch::Manager::self()->fetchers();
+  auto fIt = std::find_if(fetchers.cbegin(),
+                          fetchers.cend(),
+                          [source_](const auto f) {
+                            return f->source() == source_;
+                          });
+  if(fIt == fetchers.cend()) {
+    myDebug() << "Failed to find a source:" << source_;
+    return;
+  }
+
+  // does the fetcher support searching for multiple values?
+  m_canSearchMultiple = (*fIt)->canSearchMultiple();
+
+  static const auto map = Fetch::Manager::self()->keyMap();
+  const int curr = m_keyCombo->currentData().toInt();
   m_keyCombo->clear();
-  Fetch::KeyMap map = Fetch::Manager::self()->keyMap(source_);
-  for(Fetch::KeyMap::ConstIterator it = map.constBegin(); it != map.constEnd(); ++it) {
-    m_keyCombo->addItem(it.value(), it.key());
+  for(auto it = map.constBegin(); it != map.constEnd(); ++it) {
+    if((*fIt)->canSearch(it.key())) {
+      const QString keyName = (it.key() >= Fetch::User1 && it.key() < Fetch::Raw) ?
+                                (*fIt)->userKeyLabel(it.key()) :
+                                it.value();
+      m_keyCombo->addItem(keyName, it.key());
+    }
   }
   m_keyCombo->setCurrentData(curr);
   slotKeyChanged(m_keyCombo->currentIndex());

@@ -3,6 +3,7 @@ add_subdirectory(scripts)
 ########### next target ###############
 
 set(fetch_STAT_SRCS
+    abstractbggfetcher.cpp
     adsfetcher.cpp
     amazonfetcher.cpp
     amazonrequest.cpp
@@ -18,8 +19,8 @@ set(fetch_STAT_SRCS
     dbcfetcher.cpp
     dblpfetcher.cpp
     discogsfetcher.cpp
+    doifetcher.cpp
     doubanfetcher.cpp
-    dvdfrfetcher.cpp
     entrezfetcher.cpp
     execexternalfetcher.cpp
     fetcher.cpp
@@ -35,20 +36,25 @@ set(fetch_STAT_SRCS
     gcstarpluginfetcher.cpp
     gcstarthread.cpp
     giantbombfetcher.cpp
+    goodreadsfetcher.cpp
     googlebookfetcher.cpp
     googlescholarfetcher.cpp
+    hardcoverfetcher.cpp
+    hardcoverfetcher_query.cpp
     hathitrustfetcher.cpp
     ibsfetcher.cpp
     igdbfetcher.cpp
     imdbfetcher.cpp
     imdbfetcher_query.cpp
     isbndbfetcher.cpp
+    isfdbfetcher.cpp
     itunesfetcher.cpp
     kinofetcher.cpp
     kinopoiskfetcher.cpp
     kinoteatrfetcher.cpp
     messagehandler.cpp
     messagelogger.cpp
+    metronfetcher.cpp
     mobygamesfetcher.cpp
     moviemeterfetcher.cpp
     mrlookupfetcher.cpp
@@ -58,6 +64,7 @@ set(fetch_STAT_SRCS
     omdbfetcher.cpp
     opdsfetcher.cpp
     openlibraryfetcher.cpp
+    ratelimiter.cpp
     rpggeekfetcher.cpp
     springerfetcher.cpp
     srufetcher.cpp
@@ -80,13 +87,14 @@ target_link_libraries(fetch
     newstuff
     utils
     ${TELLICO_BTPARSE_LIBS}
-    Qt${QT_MAJOR_VERSION}::Network
-    KF${KF_MAJOR_VERSION}::Archive
-    KF${KF_MAJOR_VERSION}::IconThemes
-    KF${KF_MAJOR_VERSION}::JobWidgets
-    KF${KF_MAJOR_VERSION}::KIOWidgets
-    KF${KF_MAJOR_VERSION}::ConfigWidgets
-    KF${KF_MAJOR_VERSION}::KIOGui
+    Qt6::Network
+    KF6::Archive
+    KF6::IconThemes
+    KF6::JobWidgets
+    KF6::KIOWidgets
+    KF6::ConfigWidgets
+    KF6::KIOGui
+    KF6::GuiAddons
 )
 
 if(Yaz_FOUND)

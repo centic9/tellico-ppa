@@ -44,7 +44,10 @@ public:
     Replace
   };
 
-  CollectionCommand(Mode mode, Data::CollPtr currentColl, Data::CollPtr newColl);
+  CollectionCommand(Mode mode,
+                    Data::CollPtr currentColl,
+                    Data::CollPtr newColl,
+                    CollectionMergeOptions = {});
   ~CollectionCommand();
 
   virtual void redo() override;
@@ -61,8 +64,8 @@ private:
 
   QUrl m_origURL;
   Data::FieldList m_origFields;
-  Data::MergePair m_mergePair;
-  QList<int> m_addedEntries;
+  CollectionMergeOptions m_options;
+  Data::CollectionMergeResult m_mergeResult;
   // BibtexCollection has string macros which might get added
   QMap<QString, QString> m_addedMacros;
   QString m_origPreamble; // for bibtex collections

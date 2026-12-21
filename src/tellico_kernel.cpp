@@ -44,7 +44,6 @@
 
 #include <KMessageBox>
 #include <KLocalizedString>
-#include <kwidgetsaddons_version.h>
 
 #include <QInputDialog>
 #include <QUndoStack>
@@ -266,15 +265,9 @@ bool Kernel::removeFilter(Tellico::FilterPtr filter_) {
 
   QString str = i18n("Do you really want to delete this filter?");
   QString dontAsk = QStringLiteral("DeleteFilter");
-#if KWIDGETSADDONS_VERSION < QT_VERSION_CHECK(5, 100, 0)
-  int ret = KMessageBox::questionYesNo(m_widget, str, i18n("Delete Filter?"),
-                                       KStandardGuiItem::del(), KStandardGuiItem::cancel(), dontAsk);
-  if(ret != KMessageBox::Yes) {
-#else
   int ret = KMessageBox::questionTwoActions(m_widget, str, i18n("Delete Filter?"),
                                             KStandardGuiItem::del(), KStandardGuiItem::cancel(), dontAsk);
   if(ret != KMessageBox::ButtonCode::PrimaryAction) {
-#endif
     return false;
   }
 
@@ -288,16 +281,20 @@ void Kernel::reorderFields(const Tellico::Data::FieldList& fields_) {
                                        fields_));
 }
 
-void Kernel::appendCollection(Tellico::Data::CollPtr coll_) {
+void Kernel::appendCollection(Tellico::Data::CollPtr coll_,
+                              Tellico::CollectionMergeOptions options_) {
   doCommand(new Command::CollectionCommand(Command::CollectionCommand::Append,
                                            Data::Document::self()->collection(),
-                                           coll_));
+                                           coll_,
+                                           options_));
 }
 
-void Kernel::mergeCollection(Tellico::Data::CollPtr coll_) {
+void Kernel::mergeCollection(Tellico::Data::CollPtr coll_,
+                             Tellico::CollectionMergeOptions options_) {
   doCommand(new Command::CollectionCommand(Command::CollectionCommand::Merge,
                                            Data::Document::self()->collection(),
-                                           coll_));
+                                           coll_,
+                                           options_));
 }
 
 void Kernel::replaceCollection(Tellico::Data::CollPtr coll_) {
@@ -321,8 +318,8 @@ void Kernel::doCommand(QUndoCommand* command_) {
 
 int Kernel::askAndMerge(Tellico::Data::EntryPtr entry1_, Tellico::Data::EntryPtr entry2_, Tellico::Data::FieldPtr field_,
                         QString value1_, QString value2_) {
-  QString title1 = entry1_->field(QStringLiteral("title"));
-  QString title2 = entry2_->field(QStringLiteral("title"));
+  QString title1 = entry1_->title();
+  QString title2 = entry2_->title();
   if(title1 == title2) {
     title1 = i18n("Entry 1");
     title2 = i18n("Entry 2");
@@ -343,19 +340,6 @@ int Kernel::askAndMerge(Tellico::Data::EntryPtr entry1_, Tellico::Data::EntryPtr
                 + i18n("Please choose which value to keep.")
                 + QLatin1String("</qt>");
 
-#if KWIDGETSADDONS_VERSION < QT_VERSION_CHECK(5, 100, 0)
-  auto ret = KMessageBox::warningYesNoCancel(Kernel::self()->widget(),
-                                             text,
-                                             i18n("Merge Entries"),
-                                             KGuiItem(i18n("Select value from %1", title1)),
-                                             KGuiItem(i18n("Select value from %1", title2)));
-  switch(ret) {
-    case KMessageBox::Yes:    return Merge::ConflictResolver::KeepFirst; // keep original value
-    case KMessageBox::No:     return Merge::ConflictResolver::KeepSecond; // use newer value
-    case KMessageBox::Cancel:
-    default:                  return Merge::ConflictResolver::CancelMerge;
-  }
-#else
   auto ret = KMessageBox::warningTwoActionsCancel(Kernel::self()->widget(),
                                                   text,
                                                   i18n("Merge Entries"),
@@ -367,6 +351,5 @@ int Kernel::askAndMerge(Tellico::Data::EntryPtr entry1_, Tellico::Data::EntryPtr
     case KMessageBox::ButtonCode::Cancel:
     default:                                       return Merge::ConflictResolver::CancelMerge;
   }
-#endif
   return Merge::ConflictResolver::CancelMerge;
 }

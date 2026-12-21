@@ -37,8 +37,11 @@
 <xsl:param name="color1"/> <!-- highlighted text color -->
 <xsl:param name="color2"/> <!-- highlighted background color -->
 <xsl:param name="linkcolor"/> <!-- link color -->
+<xsl:param name="gradient_header"/> <!-- gradient header data url -->
 
 <xsl:param name="collection-file"/> <!-- might have a link to parent collection -->
+<!-- which field is the title -->
+<xsl:param name="title-name" select="'title'"/>
 
 <xsl:key name="fieldsByName" match="tc:field" use="@name"/>
 <xsl:key name="fieldsByCat" match="tc:field" use="@category"/>
@@ -131,7 +134,7 @@
   /* there seems to be a khtml bug, in 3.4.x at least, repeat-x doesn't
      work on the tr element, so have to put it on the th element */
    tr.category th {
-        background-image: url(<xsl:value-of select="concat($imgdir, 'gradient_header.png')"/>);
+        background-image: url(<xsl:value-of select="$gradient_header"/>);
         background-repeat: repeat-x;
    }
    th {
@@ -183,7 +186,7 @@
    }
   </style>
   <title>
-   <xsl:value-of select="tc:collection/tc:entry[1]//tc:title[1]"/>
+   <xsl:value-of select="tc:collection/tc:entry[1]//*[local-name() = $title-name][1]"/>
    <xsl:text>&#xa0;&#8211; </xsl:text>
    <xsl:value-of select="tc:collection/@title"/>
   </title>
@@ -211,7 +214,7 @@
 
 <xsl:template match="tc:entry">
  <xsl:variable name="entry" select="."/>
- <xsl:variable name="titleCat" select="key('fieldsByName','title')/@category"/>
+ <xsl:variable name="titleCat" select="key('fieldsByName',$title-name)/@category"/>
  <!-- there might not be a cast -->
  <xsl:variable name="castCat">
   <xsl:choose>
@@ -228,7 +231,7 @@
   <!-- do format logo -->
   <xsl:choose>
    <xsl:when test="$datadir and tc:medium = 'DVD'">
-    <img width="74" height="30" id="logo" alt="(DVD)">
+    <img width="74" height="32" id="logo" alt="(DVD)">
      <xsl:attribute name="src">
       <xsl:value-of select="concat($datadir,'dvd-logo.png')"/>
      </xsl:attribute>
@@ -259,7 +262,7 @@
 
   <!-- title block -->
   <h1>
-   <xsl:value-of select=".//tc:title[1]"/>
+   <xsl:value-of select=".//*[local-name() = $title-name][1]"/>
    <xsl:if test="tc:widescreen"><xsl:text/>
     <xsl:text>&#xa0;&#8211; </xsl:text><xsl:value-of select="key('fieldsByName', 'widescreen')/@title"/><xsl:text/>
    </xsl:if>
@@ -267,19 +270,19 @@
     <xsl:text>&#xa0;&#8211; </xsl:text><xsl:value-of select="key('fieldsByName', 'directors-cut')/@title"/><xsl:text/>
    </xsl:if>
    <xsl:if test=".//tc:year|.//tc:nationality">
-     <span class="year">
-      <xsl:text> (</xsl:text>
+    <span class="year">
+     <xsl:text> (</xsl:text>
+     <xsl:if test=".//tc:year">
+      <xsl:value-of select=".//tc:year[1]"/>
+     </xsl:if>
+     <xsl:if test=".//tc:nationality">
       <xsl:if test=".//tc:year">
-       <xsl:value-of select=".//tc:year[1]"/>
+       <xsl:text>&#xa0;&#8211; </xsl:text>
       </xsl:if>
-      <xsl:if test=".//tc:nationality">
-       <xsl:if test=".//tc:year">
-        <xsl:text>&#xa0;&#8211; </xsl:text>
-       </xsl:if>
-       <span class="country">
-        <xsl:value-of select=".//tc:nationality[1]"/>
-       </span>
-      </xsl:if>
+      <span class="country">
+       <xsl:value-of select=".//tc:nationality[1]"/>
+      </span>
+     </xsl:if>
      <xsl:text>) </xsl:text>
     </span>
    </xsl:if>
@@ -362,7 +365,7 @@
        <!-- the year and nationality have already been shown, but the film
             might have multiple values, so go ahead and show them again -->
        <xsl:for-each select="key('fieldsByCat', $titleCat)">
-        <xsl:if test="@name != 'title'">
+        <xsl:if test="@name != $title-name">
          <tr>
           <th>
            <xsl:value-of select="@title"/>
@@ -468,30 +471,28 @@
          <xsl:choose>
           <xsl:when test="tc:prop[@name = 'columns'] &gt; 1">
            <table>
-            <xsl:if test="tc:prop[@name = 'column1']">
-             <thead>
-              <tr>
-               <xsl:call-template name="columnTitle">
-                <xsl:with-param name="index" select="1"/>
-                <xsl:with-param name="max" select="tc:prop[@name = 'columns']"/>
-                <xsl:with-param name="elem" select="'th'"/>
-                <xsl:with-param name="field" select="."/>
-               </xsl:call-template>
-              </tr>
-             </thead>
-            </xsl:if>
-            <tbody>
-             <xsl:for-each select="$entry//*[local-name(.) = current()/@name]">
-              <tr>
-               <xsl:for-each select="tc:column">
-                <td style="width:{100 div count(../tc:column)}%">
-                 <xsl:value-of select="."/>
-                 <xsl:text>&#160;</xsl:text>
-                </td>
-               </xsl:for-each>
-              </tr>
+           <tbody>
+           <xsl:if test="tc:prop[@name = 'column1']">
+            <tr>
+             <xsl:call-template name="columnTitle">
+              <xsl:with-param name="index" select="1"/>
+              <xsl:with-param name="max" select="tc:prop[@name = 'columns']"/>
+              <xsl:with-param name="elem" select="'th'"/>
+              <xsl:with-param name="field" select="."/>
+             </xsl:call-template>
+            </tr>
+           </xsl:if>
+           <xsl:for-each select="$entry//*[local-name(.) = current()/@name]">
+            <tr>
+             <xsl:for-each select="tc:column">
+              <td style="width:{100 div count(../tc:column)}%">
+               <xsl:value-of select="."/>
+               <xsl:text>&#160;</xsl:text>
+              </td>
              </xsl:for-each>
-            </tbody>
+            </tr>
+           </xsl:for-each>
+           </tbody>
            </table>
           </xsl:when>
           <xsl:otherwise>

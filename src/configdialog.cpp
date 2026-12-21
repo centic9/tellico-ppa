@@ -34,6 +34,7 @@
 #include "tellico_kernel.h"
 #include "utils/tellico_utils.h"
 #include "utils/string_utils.h"
+#include "utils/styleoptions.h"
 #include "config/tellico_config.h"
 #include "core/tellico_strings.h"
 #include "images/imagefactory.h"
@@ -53,11 +54,7 @@
 #include <KMessageWidget>
 
 #ifdef ENABLE_KNEWSTUFF3
-#if KNEWSTUFF_VERSION < QT_VERSION_CHECK(5, 91, 0)
-#include <KNS3/Button>
-#else
 #include <KNSWidgets/Button>
-#endif
 #endif
 
 #include <QSpinBox>
@@ -126,11 +123,7 @@ ConfigDialog::ConfigDialog(QWidget* parent_)
   connect(this, &KPageDialog::currentPageChanged, this, &ConfigDialog::slotInitPage);
 }
 
-ConfigDialog::~ConfigDialog() {
-  foreach(Fetch::ConfigWidget* widget, m_newStuffConfigWidgets) {
-    widget->removed();
-  }
-}
+ConfigDialog::~ConfigDialog() = default;
 
 void ConfigDialog::slotInitPage(KPageWidgetItem* item_) {
   Q_ASSERT(item_);
@@ -163,7 +156,7 @@ void ConfigDialog::accept() {
 }
 
 void ConfigDialog::slotApply() {
-  emit signalConfigChanged();
+  Q_EMIT signalConfigChanged();
   button(QDialogButtonBox::Apply)->setEnabled(false);
 }
 
@@ -262,12 +255,7 @@ void ConfigDialog::initGeneralPage(QFrame* frame) {
   imageGroup->addButton(m_rbImageInFile);
   imageGroup->addButton(m_rbImageInAppDir);
   imageGroup->addButton(m_rbImageInLocalDir);
-#if (QT_VERSION < QT_VERSION_CHECK(5, 15, 0))
-  void (QButtonGroup::* buttonClicked)(int) = &QButtonGroup::buttonClicked;
-  connect(imageGroup, buttonClicked, this, &ConfigDialog::slotModified);
-#else
   connect(imageGroup, &QButtonGroup::idClicked, this, &ConfigDialog::slotModified);
-#endif
 
   QGroupBox* formatGroup = new QGroupBox(i18n("Formatting Options"), frame);
   l->addWidget(formatGroup);
@@ -573,13 +561,8 @@ void ConfigDialog::initTemplatePage(QFrame* frame) {
   b1->setWhatsThis(whats);
 
 #ifdef ENABLE_KNEWSTUFF3
-#if KNEWSTUFF_VERSION < QT_VERSION_CHECK(5, 91, 0)
-  auto b2 = new KNS3::Button(i18n("Download..."), QStringLiteral("tellico-template.knsrc"), box1);
-  connect(b2, &KNS3::Button::dialogFinished, this, &ConfigDialog::slotUpdateTemplates);
-#else
   auto b2 = new KNSWidgets::Button(i18n("Download..."), QStringLiteral("tellico-template.knsrc"), box1);
   connect(b2, &KNSWidgets::Button::dialogFinished, this, &ConfigDialog::slotUpdateTemplates);
-#endif
 #else
   QPushButton* b2 = new QPushButton(i18n("Download..."), box1);
   b2->setIcon(QIcon::fromTheme(QStringLiteral("get-hot-new-stuff")));
@@ -668,8 +651,8 @@ void ConfigDialog::initFetchPage(QFrame* frame) {
   hb2HBoxLayout->addWidget(m_sourceTypeCombo);
   void (QComboBox::* currentIndexChanged)(int) = &QComboBox::currentIndexChanged;
   connect(m_sourceTypeCombo, currentIndexChanged, this, &ConfigDialog::slotSourceFilterChanged);
-  // we want to remove the item for a custom collection
-  int index = m_sourceTypeCombo->findData(Data::Collection::Base);
+  // remove the item for a custom collection
+  const auto index = m_sourceTypeCombo->findData(Data::Collection::Base);
   if(index > -1) {
     m_sourceTypeCombo->removeItem(index);
   }
@@ -733,7 +716,7 @@ void ConfigDialog::readGeneralConfig() {
   bool autoFormat = Config::autoFormat();
   m_cbFormat->setChecked(autoFormat);
 
-  static const QRegularExpression comma(QLatin1String("\\s*,\\s*"));
+  static const QRegularExpression comma(QStringLiteral("\\s*,\\s*"));
 
   m_leCapitals->setText(Config::noCapitalizationString().replace(comma, FieldFormat::delimiterString()));
   m_leArticles->setText(Config::articlesString().replace(comma, FieldFormat::delimiterString()));
@@ -762,8 +745,13 @@ void ConfigDialog::readTemplateConfig() {
   const int collType = Kernel::self()->collectionType();
   QString file = Config::templateName(collType);
   file.replace(QLatin1Char('_'), QLatin1Char(' '));
-  QString fileContext = file + QLatin1String(" XSL Template");
-  m_templateCombo->setCurrentItem(i18nc(fileContext.toUtf8().constData(), file.toUtf8().constData()));
+  const QString fileContext = file + QLatin1String(" XSL Template");
+  file = i18nc(fileContext.toUtf8().constData(), file.toUtf8().constData());
+  m_templateCombo->setCurrentItem(file);
+  // if the current setting isn't found, the value ends up blank
+  if(m_templateCombo->currentText().isEmpty()) {
+    m_templateCombo->setCurrentItem(i18nc("Fancy XSL Template", "Fancy"));
+  }
 
   m_fontCombo->setCurrentFont(QFont(Config::templateFont(collType).family()));
   m_fontSizeInput->setValue(Config::templateFont(collType).pointSize());
@@ -828,7 +816,7 @@ void ConfigDialog::saveGeneralConfig() {
   Config::setAutoCapitalization(m_cbCapitalize->isChecked());
   Config::setAutoFormat(m_cbFormat->isChecked());
 
-  static const QRegularExpression semicolon(QLatin1String("\\s*;\\s*"));
+  static const QRegularExpression semicolon(QStringLiteral("\\s*;\\s*"));
   const QChar comma = QLatin1Char(',');
 
   Config::setNoCapitalizationString(m_leCapitals->text().replace(semicolon, comma));
@@ -882,7 +870,6 @@ void ConfigDialog::saveFetchConfig() {
     if(!cw || (!cw->shouldSave() && !item->isNewSource())) {
       continue;
     }
-    m_newStuffConfigWidgets.removeAll(cw);
     QString group = QStringLiteral("Data Source %1").arg(count);
     // in case we later change the order, clear the group now
     KSharedConfig::openConfig()->deleteGroup(group);
@@ -898,7 +885,7 @@ void ConfigDialog::saveFetchConfig() {
     reloadFetchers = true;
   }
   // now update total number of sources
-  KConfigGroup sourceGroup(KSharedConfig::openConfig(), QLatin1String("Data Sources"));
+  KConfigGroup sourceGroup(KSharedConfig::openConfig(), QStringLiteral("Data Sources"));
   sourceGroup.writeEntry("Sources Count", count);
   // and purge old config groups
   const QString dataSource1(QStringLiteral("Data Source %1"));
@@ -1102,53 +1089,11 @@ void ConfigDialog::slotShowTemplatePreview() {
   options.highlightedTextColor = m_highTextColorCombo->color();
   options.highlightedBaseColor = m_highBaseColorCombo->color();
   options.linkColor  = m_linkColorCombo->color();
-  dlg->setXSLTOptions(Kernel::self()->collectionType(), options);
+  dlg->setXSLTOptions(options);
 
-  // always want to include a url to show link color too
-  bool hasLink = false;
   Data::CollPtr c = CollectionFactory::collection(Kernel::self()->collectionType(), true);
-  Data::EntryPtr e(new Data::Entry(c));
-  foreach(Data::FieldPtr f, c->fields()) {
-    if(f->name() == QLatin1String("title")) {
-      e->setField(f->name(), m_templateCombo->currentText());
-    } else if(f->type() == Data::Field::Image) {
-      continue;
-    } else if(f->type() == Data::Field::Choice) {
-      e->setField(f->name(), f->allowed().front());
-    } else if(f->type() == Data::Field::Number) {
-      e->setField(f->name(), QStringLiteral("1"));
-    } else if(f->type() == Data::Field::Bool) {
-      e->setField(f->name(), QStringLiteral("true"));
-    } else if(f->type() == Data::Field::Rating) {
-      e->setField(f->name(), QStringLiteral("4"));
-    } else if(f->type() == Data::Field::URL) {
-      e->setField(f->name(), QStringLiteral("https://tellico-project.org"));
-      hasLink = true;
-    } else if(f->type() == Data::Field::Table) {
-      QStringList values;
-      bool ok;
-      int ncols = Tellico::toUInt(f->property(QStringLiteral("columns")), &ok);
-      ncols = qMax(ncols, 1);
-      for(int ncol = 1; ncol <= ncols; ++ncol) {
-        const auto prop = QStringLiteral("column%1").arg(ncol);
-        const auto col = f->property(prop);
-        values += col.isEmpty() ? prop : col;
-      }
-      e->setField(f->name(), values.join(FieldFormat::columnDelimiterString()));
-    } else {
-      e->setField(f->name(), f->title());
-    }
-  }
-  if(!hasLink) {
-    Data::FieldPtr f(new Data::Field(QStringLiteral("url"),
-                                     QLatin1String("URL"),
-                                     Data::Field::URL));
-    f->setCategory(i18n("General"));
-    c->addField(f);
-    e->setField(f->name(), QStringLiteral("https://tellico-project.org"));
-  }
-
-  dlg->showEntry(e);
+  c->setTitle(m_templateCombo->currentText());
+  dlg->showPreview(c);
   dlg->show();
   // dlg gets deleted by itself
   // the finished() signal is connected in its constructor to delayedDestruct
@@ -1166,7 +1111,7 @@ void ConfigDialog::loadTemplateList() {
     templates.insert(title, lfile);
   }
 
-  QString s = m_templateCombo->currentText();
+  const QString s = m_templateCombo->currentText();
   m_templateCombo->clear();
   for(auto it2 = templates.constBegin(); it2 != templates.constEnd(); ++it2) {
     m_templateCombo->addItem(it2.key(), it2.value());
@@ -1192,11 +1137,7 @@ void ConfigDialog::slotInstallTemplate() {
 }
 
 #ifdef ENABLE_KNEWSTUFF3
-#if KNEWSTUFF_VERSION < QT_VERSION_CHECK(5, 91, 0)
-void ConfigDialog::slotUpdateTemplates(const QList<KNS3::Entry>& list_) {
-#else
 void ConfigDialog::slotUpdateTemplates(const QList<KNSCore::Entry>& list_) {
-#endif
   if(!list_.isEmpty()) {
     loadTemplateList();
   }
@@ -1205,13 +1146,14 @@ void ConfigDialog::slotUpdateTemplates(const QList<KNSCore::Entry>& list_) {
 
 void ConfigDialog::slotDeleteTemplate() {
   bool ok;
-  QString name = QInputDialog::getItem(this,
-                                       i18n("Delete Template"),
-                                       i18n("Select template to delete:"),
-                                       Tellico::NewStuff::Manager::self()->userTemplates().keys(),
-                                       0, false, &ok);
+  const auto userTemplates = Tellico::NewStuff::Manager::self()->userTemplates();
+  const QString name = QInputDialog::getItem(this,
+                                             i18n("Delete Template"),
+                                             i18n("Select template to delete:"),
+                                             userTemplates.keys(),
+                                             0, false, &ok);
   if(ok && !name.isEmpty()) {
-    Tellico::NewStuff::Manager::self()->removeTemplateByName(name);
+    Tellico::NewStuff::Manager::self()->removeTemplateByName(name, userTemplates.value(name));
     loadTemplateList();
   }
 }

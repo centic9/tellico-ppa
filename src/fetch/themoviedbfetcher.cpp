@@ -23,12 +23,13 @@
  ***************************************************************************/
 
 #include "themoviedbfetcher.h"
+#include "ratelimiter.h"
 #include "../collections/videocollection.h"
 #include "../images/imagefactory.h"
 #include "../gui/combobox.h"
-#include "../core/filehandler.h"
 #include "../utils/guiproxy.h"
-#include "../utils/mapvalue.h"
+#include "../utils/objvalue.h"
+#include "../utils/tellico_utils.h"
 #include "../tellico_debug.h"
 
 #include <KLocalizedString>
@@ -37,6 +38,7 @@
 #include <KJobUiDelegate>
 #include <KJobWidgets>
 #include <KIO/StoredTransferJob>
+#include <KCountryFlagEmojiIconEngine>
 #include <KLanguageName>
 
 #include <QLabel>
@@ -49,6 +51,9 @@
 #include <QUrlQuery>
 #include <QStandardPaths>
 #include <QSpinBox>
+#include <QApplicationStatic>
+
+using namespace Qt::Literals::StringLiterals;
 
 namespace {
   static const int THEMOVIEDB_MAX_RETURNS_TOTAL = 20;
@@ -57,6 +62,20 @@ namespace {
   static const char* THEMOVIEDB_API_KEY = "919890b4128d33c729dc368209ece555";
   static const uint THEMOVIEDB_DEFAULT_CAST_SIZE = 10;
   static const uint THEMOVIEDB_MAX_SEASON_COUNT = 10;
+
+  QList<Tellico::Fetch::RateLimiter::Tier> tmdbTiers() {
+    using namespace std::chrono_literals;
+    // https://developer.themoviedb.org/docs/rate-limiting
+    return {{u"burst"_s, 40, 1s}};
+  }
+
+  Q_APPLICATION_STATIC(Tellico::Fetch::RateLimiter,
+                       s_tmdbRateLimiter,
+                       tmdbTiers())
+
+  Tellico::Fetch::RateLimiter& tmdbLimiter() {
+    return *s_tmdbRateLimiter;
+  }
 }
 
 using namespace Tellico;
@@ -71,8 +90,7 @@ TheMovieDBFetcher::TheMovieDBFetcher(QObject* parent_)
   //  setLimit(THEMOVIEDB_MAX_RETURNS_TOTAL);
 }
 
-TheMovieDBFetcher::~TheMovieDBFetcher() {
-}
+TheMovieDBFetcher::~TheMovieDBFetcher() = default;
 
 QString TheMovieDBFetcher::source() const {
   return m_name.isEmpty() ? defaultName() : m_name;
@@ -164,6 +182,9 @@ void TheMovieDBFetcher::continueSearch() {
   m_job = KIO::storedGet(u, KIO::NoReload, KIO::HideProgressInfo);
   KJobWidgets::setWindow(m_job, GUI::Proxy::widget());
   connect(m_job.data(), &KJob::result, this, &TheMovieDBFetcher::slotComplete);
+  if(!tmdbLimiter().addJob(m_job)) {
+    stop();
+  }
 }
 
 void TheMovieDBFetcher::stop() {
@@ -175,7 +196,7 @@ void TheMovieDBFetcher::stop() {
     m_job = nullptr;
   }
   m_started = false;
-  emit signalDone(this);
+  Q_EMIT signalDone(this);
 }
 
 Tellico::Data::EntryPtr TheMovieDBFetcher::fetchEntryHook(uint uid_) {
@@ -189,14 +210,14 @@ Tellico::Data::EntryPtr TheMovieDBFetcher::fetchEntryHook(uint uid_) {
     readConfiguration();
   }
 
-  QString id = entry->field(QStringLiteral("tmdb-id"));
+  const auto id = entry->field(QStringLiteral("tmdb-id"));
   if(!id.isEmpty()) {
     const QString mediaType = entry->field(QStringLiteral("tmdb-type"));
     // quiet
     QUrl u(QString::fromLatin1(THEMOVIEDB_API_URL));
     u.setPath(QStringLiteral("/%1/%2/%3")
               .arg(QLatin1String(THEMOVIEDB_API_VERSION),
-                   mediaType.isEmpty() ? QLatin1String("movie") : mediaType,
+                   mediaType.isEmpty() ? QStringLiteral("movie") : mediaType,
                    id));
     QUrlQuery q;
     q.addQueryItem(QStringLiteral("api_key"), m_apiKey);
@@ -204,16 +225,18 @@ Tellico::Data::EntryPtr TheMovieDBFetcher::fetchEntryHook(uint uid_) {
     QString append;
     if(optionalFields().contains(QStringLiteral("episode"))) {
       // can only do one season at a time?
-      append = QLatin1String("alternative_titles,credits");
+      append = QStringLiteral("alternative_titles,credits");
       for(uint snum = 1; snum <= THEMOVIEDB_MAX_SEASON_COUNT; ++snum) {
         append += QLatin1String(",season/") + QString::number(snum);
       }
     } else {
-      append = QLatin1String("alternative_titles,credits");
+      append = QStringLiteral("alternative_titles,credits");
     }
     q.addQueryItem(QStringLiteral("append_to_response"), append);
     u.setQuery(q);
-    QByteArray data = FileHandler::readDataFile(u, true);
+    auto job = KIO::storedGet(u, KIO::NoReload, KIO::HideProgressInfo);
+    Tellico::addUserAgent(job);
+    const auto data = tmdbLimiter().execJob(job) ? job->data() : QByteArray();
 #if 0
     myWarning() << "Remove debug2 from themoviedbfetcher.cpp" << u.url();
     QFile f(QStringLiteral("/tmp/test2.json"));
@@ -224,7 +247,7 @@ Tellico::Data::EntryPtr TheMovieDBFetcher::fetchEntryHook(uint uid_) {
     f.close();
 #endif
     QJsonDocument doc = QJsonDocument::fromJson(data);
-    populateEntry(entry, doc.object().toVariantMap(), true);
+    populateEntry(entry, doc.object(), true);
   }
 
   // image might still be a URL
@@ -251,7 +274,7 @@ Tellico::Fetch::FetchRequest TheMovieDBFetcher::updateRequest(Data::EntryPtr ent
     imdb = entry_->field(QStringLiteral("imdb-id"));
   }
   if(!imdb.isEmpty()) {
-    QRegularExpression ttRx(QStringLiteral("tt\\d+"));
+    static const QRegularExpression ttRx(QStringLiteral("tt\\d+"));
     auto ttMatch = ttRx.match(imdb);
     if(ttMatch.hasMatch()) {
       FetchRequest req(Raw, QStringLiteral("external_source=imdb_id"));
@@ -338,14 +361,14 @@ void TheMovieDBFetcher::slotComplete(KJob* job_) {
   }
 
   QJsonDocument doc = QJsonDocument::fromJson(data);
-  QVariantMap result = doc.object().toVariantMap();
+  const auto result = doc.object();
 
-  QVariantList resultList = result.value(QStringLiteral("results")).toList();
+  auto resultList = result.value(QLatin1StringView("results")).toArray();
   if(resultList.isEmpty()) {
-    resultList = result.value(QStringLiteral("movie_results")).toList();
+    resultList = result.value(QLatin1StringView("movie_results")).toArray();
   }
   if(resultList.isEmpty()) {
-    resultList = result.value(QStringLiteral("tv_results")).toList();
+    resultList = result.value(QLatin1StringView("tv_results")).toArray();
   }
 
   if(resultList.isEmpty()) {
@@ -355,20 +378,20 @@ void TheMovieDBFetcher::slotComplete(KJob* job_) {
   }
 
   int count = 0;
-  foreach(const QVariant& result, resultList) {
+  for(const auto& result : std::as_const(resultList)) {
     // skip people results
-    const auto map = result.toMap();
-    if(mapValue(map, "media_type") == QLatin1String("person")) {
+    const auto resultObj = result.toObject();
+    if(objValue(resultObj, "media_type") == QLatin1StringView("person")) {
       continue;
     }
 //    myDebug() << "found result:" << result;
 
     Data::EntryPtr entry(new Data::Entry(coll));
-    populateEntry(entry, map, false);
+    populateEntry(entry, resultObj, false);
 
     FetchResult* r = new FetchResult(this, entry);
     m_entries.insert(r->uid, entry);
-    emit signalResultFound(r);
+    Q_EMIT signalResultFound(r);
     ++count;
     if(count >= THEMOVIEDB_MAX_RETURNS_TOTAL) {
       break;
@@ -378,36 +401,35 @@ void TheMovieDBFetcher::slotComplete(KJob* job_) {
   stop();
 }
 
-void TheMovieDBFetcher::populateEntry(Data::EntryPtr entry_, const QVariantMap& resultMap_, bool fullData_) {
-  entry_->setField(QStringLiteral("tmdb-id"), mapValue(resultMap_, "id"));
+void TheMovieDBFetcher::populateEntry(Data::EntryPtr entry_, const QJsonObject& obj_, bool fullData_) {
+  entry_->setField(QStringLiteral("tmdb-id"), objValue(obj_, "id"));
   const QString tmdbType = QStringLiteral("tmdb-type");
   if(entry_->field(tmdbType).isEmpty()) {
-    entry_->setField(tmdbType, mapValue(resultMap_, "media_type"));
+    entry_->setField(tmdbType, objValue(obj_, "media_type"));
   }
-  entry_->setField(QStringLiteral("title"), mapValue(resultMap_, "title"));
+  entry_->setField(QStringLiteral("title"), objValue(obj_, "title"));
   if(entry_->title().isEmpty()) {
-    entry_->setField(QStringLiteral("title"), mapValue(resultMap_, "name"));
+    entry_->setField(QStringLiteral("title"), objValue(obj_, "name"));
   }
-  if(resultMap_.contains(QLatin1String("release_date"))) {
-    entry_->setField(QStringLiteral("year"),  mapValue(resultMap_, "release_date").left(4));
+  if(obj_.contains(QLatin1StringView("release_date"))) {
+    entry_->setField(QStringLiteral("year"), objValue(obj_, "release_date").left(4));
   } else {
-    entry_->setField(QStringLiteral("year"),  mapValue(resultMap_, "first_air_date").left(4));
+    entry_->setField(QStringLiteral("year"), objValue(obj_, "first_air_date").left(4));
   }
 
   QStringList directors, producers, writers, composers;
-  QVariantList crewList = resultMap_.value(QStringLiteral("credits")).toMap()
-                                    .value(QStringLiteral("crew")).toList();
-  foreach(const QVariant& crew, crewList) {
-    const QVariantMap crewMap = crew.toMap();
-    const QString job = mapValue(crewMap, "job");
-    if(job == QLatin1String("Director")) {
-      directors += mapValue(crewMap, "name");
-    } else if(job == QLatin1String("Producer")) {
-      producers += mapValue(crewMap, "name");
-    } else if(job == QLatin1String("Screenplay")) {
-      writers += mapValue(crewMap, "name");
-    } else if(job == QLatin1String("Original Music Composer")) {
-      composers += mapValue(crewMap, "name");
+  const auto crewList = obj_[QLatin1StringView("credits")][QLatin1StringView("crew")].toArray();
+  for(const auto& crew : crewList) {
+    const auto crewObj = crew.toObject();
+    const QString job = objValue(crewObj, "job");
+    if(job == QLatin1StringView("Director")) {
+      directors += objValue(crewObj, "name");
+    } else if(job == QLatin1StringView("Producer")) {
+      producers += objValue(crewObj, "name");
+    } else if(job == QLatin1StringView("Screenplay")) {
+      writers += objValue(crewObj, "name");
+    } else if(job == QLatin1StringView("Original Music Composer")) {
+      composers += objValue(crewObj, "name");
     }
   }
   entry_->setField(QStringLiteral("director"), directors.join(FieldFormat::delimiterString()));
@@ -422,108 +444,122 @@ void TheMovieDBFetcher::populateEntry(Data::EntryPtr entry_, const QVariantMap& 
 
   if(entry_->collection()->hasField(QStringLiteral("tmdb"))) {
     QString mediaType = entry_->field(tmdbType);
-    if(mediaType.isEmpty()) mediaType = QLatin1String("movie");
-    entry_->setField(QStringLiteral("tmdb"), QStringLiteral("https://www.themoviedb.org/%1/%2").arg(mediaType, mapValue(resultMap_, "id")));
+    if(mediaType.isEmpty()) mediaType = QStringLiteral("movie");
+    entry_->setField(QStringLiteral("tmdb"), QStringLiteral("https://www.themoviedb.org/%1/%2").arg(mediaType, objValue(obj_, "id")));
   }
   if(entry_->collection()->hasField(QStringLiteral("imdb"))) {
-    const QString imdbId = mapValue(resultMap_, "imdb_id");
+    const QString imdbId = objValue(obj_, "imdb_id");
     if(!imdbId.isEmpty()) {
       entry_->setField(QStringLiteral("imdb"), QLatin1String("https://www.imdb.com/title/") + imdbId);
     }
   }
   if(entry_->collection()->hasField(QStringLiteral("origtitle"))) {
-    QString otitle = mapValue(resultMap_, "original_title");
-    if(otitle.isEmpty()) otitle = mapValue(resultMap_, "original_name");
+    QString otitle = objValue(obj_, "original_title");
+    if(otitle.isEmpty()) otitle = objValue(obj_, "original_name");
     entry_->setField(QStringLiteral("origtitle"), otitle);
   }
   if(entry_->collection()->hasField(QStringLiteral("alttitle"))) {
-    QStringList atitles;
-    foreach(const QVariant& atitle, resultMap_.value(QLatin1String("alternative_titles")).toMap()
-                                               .value(QLatin1String("titles")).toList()) {
-      atitles << mapValue(atitle.toMap(), "title");
-    }
+    QString atitles = objValue(obj_, "alternative_titles", "titles", "title");
     if(atitles.isEmpty()) {
-      atitles += mapValue(resultMap_, "alternative_titles", "results", "title");
+      atitles += objValue(obj_, "alternative_titles", "results", "title");
     }
-    entry_->setField(QStringLiteral("alttitle"), atitles.join(FieldFormat::rowDelimiterString()));
+    entry_->setField(QStringLiteral("alttitle"), atitles);
   }
   if(entry_->collection()->hasField(QStringLiteral("network"))) {
-    entry_->setField(QStringLiteral("network"), mapValue(resultMap_, "networks", "name"));
+    entry_->setField(QStringLiteral("network"), objValue(obj_, "networks", "name"));
   }
   if(optionalFields().contains(QStringLiteral("episode"))) {
     QStringList episodes;
     for(uint snum = 1; snum <= THEMOVIEDB_MAX_SEASON_COUNT; ++snum) {
       const QString seasonString = QLatin1String("season/") + QString::number(snum);
-      if(!resultMap_.contains(seasonString)) {
+      if(!obj_.contains(seasonString)) {
         break; // no more seasons
       }
-      const auto episodeList = resultMap_.value(seasonString).toMap()
-                                         .value(QStringLiteral("episodes")).toList();
-      foreach(const QVariant& row, episodeList) {
+      const auto episodeList = obj_[seasonString][QLatin1StringView("episodes")].toArray();
+      for(const auto& row : episodeList) {
+        const auto epObj = row.toObject();
         // episode title, season, episode number
-        const auto map = row.toMap();
-        episodes << mapValue(map, "name") + FieldFormat::columnDelimiterString() +
-                    mapValue(map, "season_number") + FieldFormat::columnDelimiterString() +
-                    mapValue(map, "episode_number");
+        episodes << objValue(epObj, "name") + FieldFormat::columnDelimiterString() +
+                    objValue(epObj, "season_number") + FieldFormat::columnDelimiterString() +
+                    objValue(epObj, "episode_number");
       }
     }
     entry_->setField(QStringLiteral("episode"), episodes.join(FieldFormat::rowDelimiterString()));
   }
 
   QStringList actors;
-  QVariantList castList = resultMap_.value(QStringLiteral("credits")).toMap()
-                                    .value(QStringLiteral("cast")).toList();
-  foreach(const QVariant& cast, castList) {
-    const QVariantMap castMap = cast.toMap();
-    actors << mapValue(castMap, "name") + FieldFormat::columnDelimiterString() + mapValue(castMap, "character");
+  QJsonArray castList;
+  if(entry_->field(tmdbType) == QLatin1String("tv")) {
+    QUrl u(QString::fromLatin1(THEMOVIEDB_API_URL));
+    u.setPath(QStringLiteral("/%1/tv/%2/aggregate_credits")
+              .arg(QLatin1String(THEMOVIEDB_API_VERSION), objValue(obj_, "id")));
+    QUrlQuery q;
+    q.addQueryItem(QStringLiteral("api_key"), m_apiKey);
+    q.addQueryItem(QStringLiteral("language"), m_locale);
+    u.setQuery(q);
+    auto job = KIO::storedGet(u, KIO::NoReload, KIO::HideProgressInfo);
+    Tellico::addUserAgent(job);
+    const auto data = tmdbLimiter().execJob(job) ? job->data() : QByteArray();
+#if 0
+    myWarning() << "Remove debug from themoviedbfetcher.cpp";
+    QFile f(QStringLiteral("/tmp/test-cast.json"));
+    if(f.open(QIODevice::WriteOnly)) {
+      QTextStream t(&f);
+      t << data;
+    }
+    f.close();
+#endif
+    auto castDocObj = QJsonDocument::fromJson(data).object();
+    castList = castDocObj[QLatin1StringView("cast")].toArray();
+  } else {
+    castList = obj_[QLatin1StringView("credits")][QLatin1StringView("cast")].toArray();
+  }
+  for(const auto& cast : std::as_const(castList)) {
+    const auto castObj = cast.toObject();
+    auto character = objValue(castObj, "character");
+    if(character.isEmpty()) {
+      const auto roleArray = castObj[QLatin1StringView("roles")].toArray();
+      if(!roleArray.isEmpty()) {
+        character = objValue(roleArray.at(0).toObject(), "character");
+      }
+    }
+    actors << objValue(castObj, "name") + FieldFormat::columnDelimiterString() + character;
     if(actors.count() >= m_numCast) {
       break;
     }
   }
   entry_->setField(QStringLiteral("cast"), actors.join(FieldFormat::rowDelimiterString()));
 
-  QStringList studios;
-  foreach(const QVariant& studio, resultMap_.value(QLatin1String("production_companies")).toList()) {
-    studios << mapValue(studio.toMap(), "name");
-  }
-  entry_->setField(QStringLiteral("studio"), studios.join(FieldFormat::delimiterString()));
+  entry_->setField(QStringLiteral("studio"), objValue(obj_, "production_companies", "name"));
 
   QStringList countries;
-  foreach(const QVariant& country, resultMap_.value(QLatin1String("production_countries")).toList()) {
-    QString name = mapValue(country.toMap(), "name");
-    if(name == QLatin1String("United States of America")) {
+  auto countryList = obj_.value(QLatin1StringView("production_countries")).toArray();
+  if(countryList.isEmpty()) {
+    countryList = obj_.value(QLatin1StringView("origin_country")).toArray();
+  }
+  for(const auto& country : std::as_const(countryList)) {
+    QString name = objValue(country.toObject(), "name");
+    if(name == QLatin1StringView("United States of America") ||
+       name == QLatin1StringView("US")) {
       name = QStringLiteral("USA");
     }
-    countries << name;
-  }
-  if(countries.isEmpty()) {
-    foreach(const QVariant& country, resultMap_.value(QLatin1String("origin_country")).toList()) {
-      QString name = country.toString();
-      if(name == QLatin1String("United States of America") || name == QLatin1String("US")) {
-        name = QStringLiteral("USA");
-      }
-      if(!name.isEmpty()) countries << name;
-    }
+    if(!name.isEmpty()) countries << name;
   }
   entry_->setField(QStringLiteral("nationality"), countries.join(FieldFormat::delimiterString()));
 
-  QStringList genres;
-  foreach(const QVariant& genre, resultMap_.value(QLatin1String("genres")).toList()) {
-    genres << mapValue(genre.toMap(), "name");
-  }
-  entry_->setField(QStringLiteral("genre"), genres.join(FieldFormat::delimiterString()));
+  entry_->setField(QStringLiteral("genre"), objValue(obj_, "genres", "name"));
 
   // hard-coded poster size for now
-  const QString cover = m_imageBase + QLatin1String("w342") + mapValue(resultMap_, "poster_path");
+  const QString cover = m_imageBase + QLatin1String("w342") + objValue(obj_, "poster_path");
   entry_->setField(QStringLiteral("cover"), cover);
 
-  entry_->setField(QStringLiteral("running-time"), mapValue(resultMap_, "runtime"));
-  QString lang = mapValue(resultMap_, "original_language");
+  entry_->setField(QStringLiteral("running-time"), objValue(obj_, "runtime"));
+  QString lang = objValue(obj_, "original_language");
   const QString langName = KLanguageName::nameForCode(lang);
   if(!langName.isEmpty()) lang = langName;
-  if(lang == QLatin1String("US English")) lang = QLatin1String("English");
+  if(lang == QLatin1StringView("US English")) lang = QStringLiteral("English");
   entry_->setField(QStringLiteral("language"), lang);
-  entry_->setField(QStringLiteral("plot"), mapValue(resultMap_, "overview"));
+  entry_->setField(QStringLiteral("plot"), objValue(obj_, "overview"));
 }
 
 void TheMovieDBFetcher::readConfiguration() {
@@ -533,7 +569,9 @@ void TheMovieDBFetcher::readConfiguration() {
   q.addQueryItem(QStringLiteral("api_key"), m_apiKey);
   u.setQuery(q);
 
-  QByteArray data = FileHandler::readDataFile(u, true);
+  auto job = KIO::storedGet(u, KIO::NoReload, KIO::HideProgressInfo);
+  Tellico::addUserAgent(job);
+  const auto data = tmdbLimiter().execJob(job) ? job->data() : QByteArray();
 #if 0
   myWarning() << "Remove debug3 from themoviedbfetcher.cpp";
   QFile f(QString::fromLatin1("/tmp/test3.json"));
@@ -545,9 +583,9 @@ void TheMovieDBFetcher::readConfiguration() {
 #endif
 
   QJsonDocument doc = QJsonDocument::fromJson(data);
-  QVariantMap resultMap = doc.object().toVariantMap();
+  const auto obj = doc.object();
 
-  m_imageBase = mapValue(resultMap.value(QStringLiteral("images")).toMap(), "base_url");
+  m_imageBase = objValue(obj, "images", "base_url");
   m_serverConfigDate = QDate::currentDate();
 }
 
@@ -611,11 +649,7 @@ TheMovieDBFetcher::ConfigWidget::ConfigWidget(QWidget* parent_, const TheMovieDB
   m_numCast->setMaximum(99);
   m_numCast->setMinimum(0);
   m_numCast->setValue(THEMOVIEDB_DEFAULT_CAST_SIZE);
-#if (QT_VERSION < QT_VERSION_CHECK(5, 14, 0))
-  void (QSpinBox::* textChanged)(const QString&) = &QSpinBox::valueChanged;
-#else
   void (QSpinBox::* textChanged)(const QString&) = &QSpinBox::textChanged;
-#endif
   connect(m_numCast, textChanged, this, &ConfigWidget::slotSetModified);
   l->addWidget(m_numCast, row, 1);
   w = i18n("The list of cast members may include many people. Set the maximum number returned from the search.");
@@ -627,24 +661,17 @@ TheMovieDBFetcher::ConfigWidget::ConfigWidget(QWidget* parent_, const TheMovieDB
   l->addWidget(label, ++row, 0);
   m_langCombo = new GUI::ComboBox(optionsWidget());
   // check https://www.themoviedb.org/contribute occasionally for top languages
-  QIcon iconCN(QStandardPaths::locate(QStandardPaths::GenericDataLocation,
-                                      QStringLiteral("kf5/locale/countries/cn/flag.png")));
-  m_langCombo->addItem(iconCN, i18nc("Language", "Chinese"), QLatin1String("cn"));
-  QIcon iconUS(QStandardPaths::locate(QStandardPaths::GenericDataLocation,
-                                      QStringLiteral("kf5/locale/countries/us/flag.png")));
-  m_langCombo->addItem(iconUS, i18nc("Language", "English"), QLatin1String("en"));
-  QIcon iconFR(QStandardPaths::locate(QStandardPaths::GenericDataLocation,
-                                      QStringLiteral("kf5/locale/countries/fr/flag.png")));
-  m_langCombo->addItem(iconFR, i18nc("Language", "French"), QLatin1String("fr"));
-  QIcon iconDE(QStandardPaths::locate(QStandardPaths::GenericDataLocation,
-                                      QStringLiteral("kf5/locale/countries/de/flag.png")));
-  m_langCombo->addItem(iconDE, i18nc("Language", "German"), QLatin1String("de"));
-  QIcon iconES(QStandardPaths::locate(QStandardPaths::GenericDataLocation,
-                                      QStringLiteral("kf5/locale/countries/es/flag.png")));
-  m_langCombo->addItem(iconES, i18nc("Language", "Spanish"), QLatin1String("es"));
-  QIcon iconRU(QStandardPaths::locate(QStandardPaths::GenericDataLocation,
-                                      QStringLiteral("kf5/locale/countries/ru/flag.png")));
-  m_langCombo->addItem(iconRU, i18nc("Language", "Russian"), QLatin1String("ru"));
+#define LANG_ITEM(CY, ISO) \
+  m_langCombo->addItem(QIcon(new KCountryFlagEmojiIconEngine(QStringLiteral(CY))), \
+                       KLanguageName::nameForCode(QStringLiteral(ISO)),            \
+                       QStringLiteral(ISO));
+  LANG_ITEM("cn", "zh");
+  LANG_ITEM("us", "en");
+  LANG_ITEM("fr", "fr");
+  LANG_ITEM("de", "de");
+  LANG_ITEM("es", "es");
+  LANG_ITEM("ru", "ru");
+#undef LANG_ITEM
   m_langCombo->setEditable(true);
   m_langCombo->setCurrentData(QLatin1String("en"));
   void (GUI::ComboBox::* activatedInt)(int) = &GUI::ComboBox::activated;
@@ -691,5 +718,5 @@ QString TheMovieDBFetcher::ConfigWidget::preferredName() const {
 }
 
 void TheMovieDBFetcher::ConfigWidget::slotLangChanged() {
-  emit signalName(preferredName());
+  Q_EMIT signalName(preferredName());
 }

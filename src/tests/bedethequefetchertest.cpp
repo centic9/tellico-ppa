@@ -68,12 +68,12 @@ void BedethequeFetcherTest::testTitle() {
   QCOMPARE(entry->field("series"), QStringLiteral("(AUT) Arno"));
   QCOMPARE(entry->field("writer"), QString::fromUtf8("Châteaureynaud, Georges-Olivier"));
   QCOMPARE(entry->field("publisher"), QStringLiteral("Bayard"));
-  QCOMPARE(entry->field("artist"), QStringLiteral("Arno"));
-  QCOMPARE(entry->field("colorist"), QStringLiteral("Arno"));
+  QCOMPARE(entry->field("artist"), QStringLiteral("Arno (1)"));
+  QCOMPARE(entry->field("colorist"), QStringLiteral("Arno (1)"));
   QCOMPARE(entry->field("pages"), QStringLiteral("88"));
   QCOMPARE(entry->field("genre"), QStringLiteral("Tout sur un auteur (hors BD)"));
   QCOMPARE(entry->field("isbn"), QStringLiteral("2-227-72311-4"));
-  QCOMPARE(entry->field("edition"), QString::fromUtf8("Je bouquine : à partir de 10 ans"));
+  QCOMPARE(entry->field("edition"), QString::fromUtf8("Bayard Poche - Je bouquine"));
   QCOMPARE(entry->field("lien-bel"), QStringLiteral("https://www.bedetheque.com/BD-AUT-Arno-Le-Combat-d-Odiri-46179.html"));
   QVERIFY(!entry->field("cover").isEmpty());
   QVERIFY(!entry->field(QStringLiteral("cover")).contains(QLatin1Char('/')));
@@ -98,12 +98,12 @@ void BedethequeFetcherTest::testSeries() {
   QCOMPARE(entry->field("series"), QStringLiteral("(AUT) Arno"));
   QCOMPARE(entry->field("writer"), QString::fromUtf8("Châteaureynaud, Georges-Olivier"));
   QCOMPARE(entry->field("publisher"), QStringLiteral("Bayard"));
-  QCOMPARE(entry->field("artist"), QStringLiteral("Arno"));
-  QCOMPARE(entry->field("colorist"), QStringLiteral("Arno"));
+  QCOMPARE(entry->field("artist"), QStringLiteral("Arno (1)"));
+  QCOMPARE(entry->field("colorist"), QStringLiteral("Arno (1)"));
   QCOMPARE(entry->field("pages"), QStringLiteral("88"));
   QCOMPARE(entry->field("genre"), QStringLiteral("Tout sur un auteur (hors BD)"));
   QCOMPARE(entry->field("isbn"), QStringLiteral("2-227-72311-4"));
-  QCOMPARE(entry->field("edition"), QString::fromUtf8("Je bouquine : à partir de 10 ans"));
+  QCOMPARE(entry->field("edition"), QString::fromUtf8("Bayard Poche - Je bouquine"));
   QCOMPARE(entry->field("lien-bel"), QStringLiteral("https://www.bedetheque.com/BD-AUT-Arno-Le-Combat-d-Odiri-46179.html"));
   QVERIFY(!entry->field("cover").isEmpty());
   QVERIFY(!entry->field(QStringLiteral("cover")).contains(QLatin1Char('/')));
@@ -164,7 +164,7 @@ void BedethequeFetcherTest::testDonjon() {
 void BedethequeFetcherTest::testUpdate() {
   Tellico::Data::CollPtr coll(new Tellico::Data::ComicBookCollection(true));
   Tellico::Data::FieldPtr field(new Tellico::Data::Field(QStringLiteral("lien-bel"),
-                                                         QLatin1String("Link"),
+                                                         QStringLiteral("Link"),
                                                          Tellico::Data::Field::URL));
   coll->addField(field);
   Tellico::Data::EntryPtr oldEntry(new Tellico::Data::Entry(coll));
@@ -177,4 +177,5 @@ void BedethequeFetcherTest::testUpdate() {
 
   auto request = f->updateRequest(oldEntry);
   QCOMPARE(request.key(), Tellico::Fetch::Raw);
+  QCOMPARE(request.value(), oldEntry->field(QStringLiteral("lien-bel")));
 }

@@ -50,10 +50,10 @@ class TestResolver : public Tellico::Merge::ConflictResolver {
 public:
   TestResolver(Tellico::Merge::ConflictResolver::Result ret) : m_ret(ret) {};
   Tellico::Merge::ConflictResolver::Result resolve(Tellico::Data::EntryPtr,
-                                                 Tellico::Data::EntryPtr,
-                                                 Tellico::Data::FieldPtr,
-                                                 const QString& value1 = QString(),
-                                                 const QString& value2 = QString()) override {
+                                                   Tellico::Data::EntryPtr,
+                                                   Tellico::Data::FieldPtr,
+                                                   const QString& value1 = QString(),
+                                                   const QString& value2 = QString()) override {
     Q_UNUSED(value1);
     Q_UNUSED(value2);
     return m_ret;
@@ -204,16 +204,11 @@ void CollectionTest::testFields() {
 
   QCOMPARE(coll->fieldByName(QStringLiteral("author")), aField);
   QCOMPARE(coll->fieldByTitle(QStringLiteral("Author")), aField);
-  QCOMPARE(coll->fieldNameByTitle(QStringLiteral("Author")), QStringLiteral("author"));
-  QCOMPARE(coll->fieldNameByTitle(QStringLiteral("author")), QString());
-  QCOMPARE(coll->fieldTitleByName(QStringLiteral("Author")), QString());
-  QCOMPARE(coll->fieldTitleByName(QStringLiteral("author")), QStringLiteral("Author"));
 
   QVERIFY(coll->removeField(QStringLiteral("cover")));
   QVERIFY(!coll->hasField(QStringLiteral("cover")));
   QCOMPARE(coll->fields().count(), 5);
   QVERIFY(!coll->hasImages());
-  QCOMPARE(coll->fieldTitleByName(QStringLiteral("cover")), QString());
   QCOMPARE(coll->fieldCategories().size(), 2);
 
   Tellico::Data::FieldPtr cField(new Tellico::Data::Field(QStringLiteral("editor"),
@@ -360,7 +355,8 @@ void CollectionTest::testDtd() {
     QSKIP("This test requires xmllint", SkipAll);
   }
   // xmllint doesn't seem to support spaces in path. Is this an XML thing?
-  if(QFINDTESTDATA("../../tellico.dtd").contains(QRegularExpression(QStringLiteral("\\s")))) {
+  static const QRegularExpression spaces(QStringLiteral("\\s"));
+  if(QFINDTESTDATA("../../tellico.dtd").contains(spaces)) {
     QSKIP("This test prohibits whitespace in the build path", SkipAll);
   }
 
@@ -389,8 +385,11 @@ void CollectionTest::testDtd() {
     }
   }
 
-  Tellico::Export::TellicoXMLExporter exporter(coll);
+  Tellico::Export::TellicoXMLExporter exporter(coll, QUrl());
   exporter.setEntries(coll->entries());
+
+  QCOMPARE(exporter.formatString(), QLatin1String("XML"));
+  QVERIFY(exporter.fileFilter().contains(QLatin1String(";;All Files (*)")));
 
   KProcess proc;
   proc.setProgram(QStringLiteral("xmllint"),
@@ -467,12 +466,13 @@ void CollectionTest::testDuplicate() {
   QVERIFY(entry1->field(QStringLiteral("cdate")) != entry3->field(QStringLiteral("cdate")));
   QCOMPARE(entry3->field(QStringLiteral("cdate")), QDate::currentDate().toString(Qt::ISODate));
 
+  // nothing gets changed, they're identical
   bool ret = Tellico::Merge::mergeEntry(entry1, entry2);
-  QCOMPARE(ret, true);
+  QCOMPARE(ret, false);
 
   TestResolver cancelMerge(Tellico::Merge::ConflictResolver::CancelMerge);
   ret = Tellico::Merge::mergeEntry(entry1, entry2, &cancelMerge);
-  QCOMPARE(ret, true);
+  QCOMPARE(ret, false); // cancelling means no change
 
   entry2->setField(QStringLiteral("title"), QStringLiteral("title2"));
 
@@ -483,7 +483,7 @@ void CollectionTest::testDuplicate() {
 
   TestResolver keepFirst(Tellico::Merge::ConflictResolver::KeepFirst);
   ret = Tellico::Merge::mergeEntry(entry1, entry2, &keepFirst);
-  QCOMPARE(ret, true);
+  QCOMPARE(ret, false); //no change
   QCOMPARE(entry1->title(), QStringLiteral("Title1"));
   // the second entry never gets changed
   QCOMPARE(entry2->title(), QStringLiteral("Title2"));
@@ -498,9 +498,8 @@ void CollectionTest::testDuplicate() {
 
   entry1->setField(QStringLiteral("title"), QStringLiteral("title1"));
 
-  // returns true, ("merge successful") even if values were not merged
   ret = Tellico::Merge::mergeEntry(entry1, entry2);
-  QCOMPARE(ret, true);
+  QCOMPARE(ret, false);
   QCOMPARE(entry1->title(), QStringLiteral("Title1"));
   QCOMPARE(entry2->title(), QStringLiteral("Title2"));
 }
@@ -537,6 +536,54 @@ void CollectionTest::testMergeFields() {
 
   Tellico::Data::FieldList addedFields = p.second;
   QVERIFY(addedFields.isEmpty());
+}
+
+void CollectionTest::testMergeFieldFlags() {
+  Tellico::Data::CollPtr coll(new Tellico::Data::Collection(true));
+  Tellico::Data::FieldPtr field(new Tellico::Data::Field(QStringLiteral("test"),
+                                                         QStringLiteral("Test")));
+  QVERIFY(!field->hasFlag(Tellico::Data::Field::AllowGrouped));
+  QVERIFY(coll->addField(field));
+
+  QVERIFY(!coll->entryGroups().contains(QStringLiteral("test")));
+  QVERIFY(!coll->entryGroupDictByName(QStringLiteral("test")));
+
+  Tellico::Data::EntryPtr entry(new Tellico::Data::Entry(coll));
+  entry->setField(QStringLiteral("test"), QStringLiteral("Value"));
+  coll->addEntries(entry);
+
+  Tellico::Data::FieldPtr mergedField(new Tellico::Data::Field(*field));
+  mergedField->setFlags(mergedField->flags() | Tellico::Data::Field::AllowGrouped);
+  QVERIFY(coll->mergeField(mergedField));
+
+  auto result = coll->fieldByName(QStringLiteral("test"));
+  QVERIFY(result);
+  QVERIFY(result->hasFlag(Tellico::Data::Field::AllowGrouped));
+
+  // mergeField() must update the collection bookkeeping when a field
+  // becomes groupable.
+  QVERIFY(coll->entryGroups().contains(QStringLiteral("test")));
+
+  auto dict = coll->entryGroupDictByName(QStringLiteral("test"));
+  QVERIFY(dict);
+  QVERIFY(dict->contains(QStringLiteral("Value")));
+}
+
+void CollectionTest::testMergeFieldDescription() {
+  Tellico::Data::CollPtr coll(new Tellico::Data::Collection(true));
+  Tellico::Data::FieldPtr field(new Tellico::Data::Field(QStringLiteral("test"),
+                                                         QStringLiteral("Test")));
+  field->setDescription(QString());
+  QVERIFY(coll->addField(field));
+  QVERIFY(field->description().isEmpty());
+
+  Tellico::Data::FieldPtr mergedField(new Tellico::Data::Field(*field));
+  mergedField->setDescription(QStringLiteral("Imported field description"));
+  QVERIFY(coll->mergeField(mergedField));
+
+  auto result = coll->fieldByName(QStringLiteral("test"));
+  QVERIFY(result);
+  QCOMPARE(result->description(), QStringLiteral("Imported field description"));
 }
 
 void CollectionTest::testFieldsIntersection() {
@@ -581,7 +628,7 @@ void CollectionTest::testAppendCollection() {
 
   // append coll1 into coll2
   bool structuralChange;
-  Tellico::Data::Document::appendCollection(coll2, coll1, &structuralChange);
+  Tellico::Data::Document::appendCollection(coll2, coll1, {}, &structuralChange);
   QVERIFY(structuralChange);
   // verify that the test field was added
   QVERIFY(coll2->hasField(QStringLiteral("test")));
@@ -619,18 +666,14 @@ void CollectionTest::testMergeCollection() {
   QCOMPARE(coll1->entryCount()+1, coll2->entryCount());
 
   // merge coll2 into coll1
-  // first item is a vector of all entries that got added in the merge process
-  // second item is a pair of entries that had their table field modified
-  // typedef QVector< QPair<EntryPtr, QString> > PairVector;
-  // typedef QPair<Data::EntryList, PairVector> MergePair;
   bool structuralChange;
-  Tellico::Data::MergePair mergePair = Tellico::Data::Document::mergeCollection(coll1, coll2, &structuralChange);
+  auto result = Tellico::Data::Document::mergeCollection(coll1, coll2, {}, &structuralChange);
   QCOMPARE(structuralChange, false);
 
   // one new entry was added
-  QCOMPARE(mergePair.first.count(), 1);
+  QCOMPARE(result.addedEntries.count(), 1);
   // no table fields edited either
-  QVERIFY(mergePair.second.isEmpty());
+  QVERIFY(result.modifiedEntries.isEmpty());
 
   // check item count
   QCOMPARE(coll1->fields().count(), coll2->fields().count());
@@ -660,7 +703,7 @@ void CollectionTest::testMergeBenchmark() {
     }
     coll2->addEntries(entriesToAdd);
 
-    Tellico::Data::Document::mergeCollection(coll1, coll2, &structuralChange);
+    Tellico::Data::Document::mergeCollection(coll1, coll2, {}, &structuralChange);
   }
 }
 

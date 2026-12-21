@@ -34,6 +34,8 @@
 
 #include <QTest>
 
+#include <limits>
+
 QTEST_GUILESS_MAIN( ComparisonTest )
 
 void ComparisonTest::initTestCase() {
@@ -75,6 +77,11 @@ void ComparisonTest::testNumber_data() {
   QTest::newRow("float2") << QStringLiteral("5.1") << QStringLiteral("5.2") << -1;
   QTest::newRow("float3") << QStringLiteral("5.2") << QStringLiteral("5.1") << 1;
   QTest::newRow("float4") << QStringLiteral("5.1") << QStringLiteral("5.1") << 0;
+  QTest::newRow("small") << QStringLiteral("0.2") << QStringLiteral("0.4") << -1;
+  QString limit = QString::number(std::numeric_limits<int>::min());
+  QTest::newRow("-limit") << limit << QStringLiteral("0") << -1;
+  limit = QString::number(std::numeric_limits<int>::max());
+  QTest::newRow("limit") << limit << QStringLiteral("0") << 1;
 }
 
 void ComparisonTest::testLCC() {
@@ -152,6 +159,11 @@ void ComparisonTest::testTitle_data() {
   QTest::newRow("test5") << QStringLiteral("l'One") << QStringLiteral("one, the") << -1;
   QTest::newRow("test6") << QStringLiteral("l'One") << QStringLiteral("the one") << 0;
   QTest::newRow("test7") << QStringLiteral("All One") << QStringLiteral("the one") << -1;
+  // natural sort, bug 529991
+  QTest::newRow("1 vs 10") << QStringLiteral("test1") << QStringLiteral("test10") << -1;
+  QTest::newRow("2 vs 10") << QStringLiteral("test2") << QStringLiteral("test10") << -1;
+  QTest::newRow("1a vs 10") << QStringLiteral("test1a") << QStringLiteral("test10") << -1;
+  QTest::newRow("11 vs 10") << QStringLiteral("test11") << QStringLiteral("test10") << 1;
 }
 
 void ComparisonTest::testString() {
@@ -209,11 +221,11 @@ void ComparisonTest::testChoiceField() {
   coll->addField(field);
 
   Tellico::Data::EntryPtr entry1(new Tellico::Data::Entry(coll));
-  entry1->setField(field->name(), allowed.at(0));
+  entry1->setField(field, allowed.at(0));
   Tellico::Data::EntryPtr entry2(new Tellico::Data::Entry(coll));
-  entry2->setField(field->name(), allowed.at(1));
+  entry2->setField(field, allowed.at(1));
 
-  Tellico::FieldComparison* comp = Tellico::FieldComparison::create(field);
+  auto comp = Tellico::FieldComparison::create(field);
   // even though the second allowed value would sort first, it comes second in the list
   QCOMPARE(comp->compare(entry1, entry2), -1);
 }
@@ -226,7 +238,7 @@ void ComparisonTest::testImage() {
   Tellico::Data::EntryPtr entry1(new Tellico::Data::Entry(coll));
   Tellico::Data::EntryPtr entry2(new Tellico::Data::Entry(coll));
 
-  Tellico::FieldComparison* comp = Tellico::FieldComparison::create(field);
+  auto comp = Tellico::FieldComparison::create(field);
   QCOMPARE(comp->compare(entry1, entry2), 0);
 
   QUrl u1 = QUrl::fromLocalFile(QFINDTESTDATA("data/img1.jpg"));
@@ -234,10 +246,10 @@ void ComparisonTest::testImage() {
   QUrl u2 = QUrl::fromLocalFile(QFINDTESTDATA("../../icons/128-apps-tellico.png"));
   QString id2 = Tellico::ImageFactory::addImage(u2);
 
-  entry1->setField(QLatin1String("image"), id1);
+  entry1->setField(QStringLiteral("image"), id1);
   QCOMPARE(comp->compare(entry1, entry2), 1);
-  entry2->setField(QLatin1String("image"), id1);
+  entry2->setField(QStringLiteral("image"), id1);
   QCOMPARE(comp->compare(entry1, entry2), 0);
-  entry2->setField(QLatin1String("image"), id2);
+  entry2->setField(QStringLiteral("image"), id2);
   QVERIFY(comp->compare(entry1, entry2) < 0);
 }

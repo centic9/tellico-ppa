@@ -30,19 +30,21 @@
 
 #include "../datavectors.h"
 
-#if (QT_VERSION < QT_VERSION_CHECK(6, 0, 0))
-#define TC_STRINGVIEW const QStringRef&
-#else
-#define TC_STRINGVIEW QStringView
-#endif
-
 namespace Tellico {
   namespace Import {
     namespace SAX {
 
 class StateData {
 public:
-  StateData() : syntaxVersion(0), collType(0), defaultFields(false), loadImages(false), hasImages(false), showImageLoadErrors(true) {}
+  StateData() : syntaxVersion(0)
+              , collType(0)
+              , defaultFields(false)
+              , loadImages(false)
+              , hasImages(false)
+              , showImageLoadErrors(true)
+              , imagePathsAsLinks(false)
+              , extendAllowedValues(false)
+              , formatISBN(true) {}
   QString text;
   QString error;
   QString ns; // namespace
@@ -62,6 +64,9 @@ public:
   bool loadImages;
   bool hasImages;
   bool showImageLoadErrors;
+  bool imagePathsAsLinks;
+  bool extendAllowedValues;
+  bool formatISBN;
   QUrl baseUrl;
 };
 
@@ -70,15 +75,15 @@ public:
   StateHandler(StateData* data) : d(data) {}
   virtual ~StateHandler() {}
 
-  virtual bool start(TC_STRINGVIEW nsUri, TC_STRINGVIEW localName, const QXmlStreamAttributes& attributes) = 0;
-  virtual bool   end(TC_STRINGVIEW nsUri, TC_STRINGVIEW localName) = 0;
+  virtual bool start(QStringView nsUri, QStringView localName, const QXmlStreamAttributes& attributes) = 0;
+  virtual bool   end(QStringView nsUri, QStringView localName) = 0;
 
-  StateHandler* nextHandler(TC_STRINGVIEW nsUri, TC_STRINGVIEW localName);
+  StateHandler* nextHandler(QStringView nsUri, QStringView localName);
 protected:
   StateData* d;
 private:
   Q_DISABLE_COPY(StateHandler)
-  virtual StateHandler* nextHandlerImpl(TC_STRINGVIEW, TC_STRINGVIEW)  { return nullptr; }
+  virtual StateHandler* nextHandlerImpl(QStringView, QStringView)  { return nullptr; }
 };
 
 class NullHandler : public StateHandler {
@@ -86,8 +91,8 @@ public:
   NullHandler(StateData* data) : StateHandler(data) {}
   virtual ~NullHandler() {}
 
-  virtual bool start(TC_STRINGVIEW, TC_STRINGVIEW, const QXmlStreamAttributes&) override { return true; }
-  virtual bool   end(TC_STRINGVIEW, TC_STRINGVIEW) override { return true; }
+  virtual bool start(QStringView, QStringView, const QXmlStreamAttributes&) override { return true; }
+  virtual bool   end(QStringView, QStringView) override { return true; }
 };
 
 class RootHandler : public StateHandler {
@@ -95,11 +100,11 @@ public:
   RootHandler(StateData* data) : StateHandler(data) {}
   virtual ~RootHandler() {}
 
-  virtual bool start(TC_STRINGVIEW, TC_STRINGVIEW, const QXmlStreamAttributes&) override { return true; }
-  virtual bool   end(TC_STRINGVIEW, TC_STRINGVIEW) override { return true; }
+  virtual bool start(QStringView, QStringView, const QXmlStreamAttributes&) override { return true; }
+  virtual bool   end(QStringView, QStringView) override { return true; }
 
 private:
-  virtual StateHandler* nextHandlerImpl(TC_STRINGVIEW, TC_STRINGVIEW) override;
+  virtual StateHandler* nextHandlerImpl(QStringView, QStringView) override;
 };
 
 class DocumentHandler : public StateHandler {
@@ -107,11 +112,11 @@ public:
   DocumentHandler(StateData* data) : StateHandler(data) {}
   virtual ~DocumentHandler() {}
 
-  virtual bool start(TC_STRINGVIEW, TC_STRINGVIEW, const QXmlStreamAttributes&) override;
-  virtual bool   end(TC_STRINGVIEW, TC_STRINGVIEW) override;
+  virtual bool start(QStringView, QStringView, const QXmlStreamAttributes&) override;
+  virtual bool   end(QStringView, QStringView) override;
 
 private:
-  virtual StateHandler* nextHandlerImpl(TC_STRINGVIEW, TC_STRINGVIEW) override;
+  virtual StateHandler* nextHandlerImpl(QStringView, QStringView) override;
 };
 
 class CollectionHandler : public StateHandler {
@@ -119,11 +124,11 @@ public:
   CollectionHandler(StateData* data) : StateHandler(data) {}
   virtual ~CollectionHandler() {}
 
-  virtual bool start(TC_STRINGVIEW, TC_STRINGVIEW, const QXmlStreamAttributes&) override;
-  virtual bool   end(TC_STRINGVIEW, TC_STRINGVIEW) override;
+  virtual bool start(QStringView, QStringView, const QXmlStreamAttributes&) override;
+  virtual bool   end(QStringView, QStringView) override;
 
 private:
-  virtual StateHandler* nextHandlerImpl(TC_STRINGVIEW, TC_STRINGVIEW) override;
+  virtual StateHandler* nextHandlerImpl(QStringView, QStringView) override;
 };
 
 class FieldsHandler : public StateHandler {
@@ -131,11 +136,11 @@ public:
   FieldsHandler(StateData* data) : StateHandler(data) {}
   virtual ~FieldsHandler() {}
 
-  virtual bool start(TC_STRINGVIEW, TC_STRINGVIEW, const QXmlStreamAttributes&) override;
-  virtual bool   end(TC_STRINGVIEW, TC_STRINGVIEW) override;
+  virtual bool start(QStringView, QStringView, const QXmlStreamAttributes&) override;
+  virtual bool   end(QStringView, QStringView) override;
 
 private:
-  virtual StateHandler* nextHandlerImpl(TC_STRINGVIEW, TC_STRINGVIEW) override;
+  virtual StateHandler* nextHandlerImpl(QStringView, QStringView) override;
 };
 
 class FieldHandler : public StateHandler {
@@ -143,11 +148,11 @@ public:
   FieldHandler(StateData* data) : StateHandler(data), isI18n(false) {}
   virtual ~FieldHandler() {}
 
-  virtual bool start(TC_STRINGVIEW, TC_STRINGVIEW, const QXmlStreamAttributes&) override;
-  virtual bool   end(TC_STRINGVIEW, TC_STRINGVIEW) override;
+  virtual bool start(QStringView, QStringView, const QXmlStreamAttributes&) override;
+  virtual bool   end(QStringView, QStringView) override;
 
 private:
-  virtual StateHandler* nextHandlerImpl(TC_STRINGVIEW, TC_STRINGVIEW) override;
+  virtual StateHandler* nextHandlerImpl(QStringView, QStringView) override;
   bool isI18n;
 };
 
@@ -156,8 +161,8 @@ public:
   FieldPropertyHandler(StateData* data) : StateHandler(data) {}
   virtual ~FieldPropertyHandler() {}
 
-  virtual bool start(TC_STRINGVIEW, TC_STRINGVIEW, const QXmlStreamAttributes&) override;
-  virtual bool   end(TC_STRINGVIEW, TC_STRINGVIEW) override;
+  virtual bool start(QStringView, QStringView, const QXmlStreamAttributes&) override;
+  virtual bool   end(QStringView, QStringView) override;
 
 private:
   QString m_propertyName;
@@ -168,8 +173,8 @@ public:
   BibtexPreambleHandler(StateData* data) : StateHandler(data) {}
   virtual ~BibtexPreambleHandler() {}
 
-  virtual bool start(TC_STRINGVIEW, TC_STRINGVIEW, const QXmlStreamAttributes&) override;
-  virtual bool   end(TC_STRINGVIEW, TC_STRINGVIEW) override;
+  virtual bool start(QStringView, QStringView, const QXmlStreamAttributes&) override;
+  virtual bool   end(QStringView, QStringView) override;
 };
 
 class BibtexMacrosHandler : public StateHandler {
@@ -177,11 +182,11 @@ public:
   BibtexMacrosHandler(StateData* data) : StateHandler(data) {}
   virtual ~BibtexMacrosHandler() {}
 
-  virtual bool start(TC_STRINGVIEW, TC_STRINGVIEW, const QXmlStreamAttributes&) override;
-  virtual bool   end(TC_STRINGVIEW, TC_STRINGVIEW) override;
+  virtual bool start(QStringView, QStringView, const QXmlStreamAttributes&) override;
+  virtual bool   end(QStringView, QStringView) override;
 
 private:
-  virtual StateHandler* nextHandlerImpl(TC_STRINGVIEW, TC_STRINGVIEW) override;
+  virtual StateHandler* nextHandlerImpl(QStringView, QStringView) override;
 };
 
 class BibtexMacroHandler : public StateHandler {
@@ -189,8 +194,8 @@ public:
   BibtexMacroHandler(StateData* data) : StateHandler(data) {}
   virtual ~BibtexMacroHandler() {}
 
-  virtual bool start(TC_STRINGVIEW, TC_STRINGVIEW, const QXmlStreamAttributes&) override;
-  virtual bool   end(TC_STRINGVIEW, TC_STRINGVIEW) override;
+  virtual bool start(QStringView, QStringView, const QXmlStreamAttributes&) override;
+  virtual bool   end(QStringView, QStringView) override;
 
 private:
   QString m_macroName;
@@ -201,11 +206,11 @@ public:
   EntryHandler(StateData* data) : StateHandler(data) {}
   virtual ~EntryHandler() {}
 
-  virtual bool start(TC_STRINGVIEW, TC_STRINGVIEW, const QXmlStreamAttributes&) override;
-  virtual bool   end(TC_STRINGVIEW, TC_STRINGVIEW) override;
+  virtual bool start(QStringView, QStringView, const QXmlStreamAttributes&) override;
+  virtual bool   end(QStringView, QStringView) override;
 
 private:
-  virtual StateHandler* nextHandlerImpl(TC_STRINGVIEW, TC_STRINGVIEW) override;
+  virtual StateHandler* nextHandlerImpl(QStringView, QStringView) override;
 };
 
 class FieldValueContainerHandler : public StateHandler {
@@ -213,26 +218,26 @@ public:
   FieldValueContainerHandler(StateData* data) : StateHandler(data) {}
   virtual ~FieldValueContainerHandler() {}
 
-  virtual bool start(TC_STRINGVIEW, TC_STRINGVIEW, const QXmlStreamAttributes&) override;
-  virtual bool   end(TC_STRINGVIEW, TC_STRINGVIEW) override;
+  virtual bool start(QStringView, QStringView, const QXmlStreamAttributes&) override;
+  virtual bool   end(QStringView, QStringView) override;
 
 private:
-  virtual StateHandler* nextHandlerImpl(TC_STRINGVIEW, TC_STRINGVIEW) override;
+  virtual StateHandler* nextHandlerImpl(QStringView, QStringView) override;
 };
 
 class FieldValueHandler : public StateHandler {
 public:
   FieldValueHandler(StateData* data) : StateHandler(data)
-    , m_i18n(false), m_validateISBN(false) {}
+    , m_i18n(false), m_formatISBN(false) {}
   virtual ~FieldValueHandler() {}
 
-  virtual bool start(TC_STRINGVIEW, TC_STRINGVIEW, const QXmlStreamAttributes&) override;
-  virtual bool   end(TC_STRINGVIEW, TC_STRINGVIEW) override;
+  virtual bool start(QStringView, QStringView, const QXmlStreamAttributes&) override;
+  virtual bool   end(QStringView, QStringView) override;
 
 private:
-  virtual StateHandler* nextHandlerImpl(TC_STRINGVIEW, TC_STRINGVIEW) override;
+  virtual StateHandler* nextHandlerImpl(QStringView, QStringView) override;
   bool m_i18n;
-  bool m_validateISBN;
+  bool m_formatISBN;
 };
 
 class DateValueHandler : public StateHandler {
@@ -240,8 +245,8 @@ public:
   DateValueHandler(StateData* data) : StateHandler(data) {}
   virtual ~DateValueHandler() {}
 
-  virtual bool start(TC_STRINGVIEW, TC_STRINGVIEW, const QXmlStreamAttributes&) override;
-  virtual bool   end(TC_STRINGVIEW, TC_STRINGVIEW) override;
+  virtual bool start(QStringView, QStringView, const QXmlStreamAttributes&) override;
+  virtual bool   end(QStringView, QStringView) override;
 };
 
 class TableColumnHandler : public StateHandler {
@@ -249,8 +254,8 @@ public:
   TableColumnHandler(StateData* data) : StateHandler(data) {}
   virtual ~TableColumnHandler() {}
 
-  virtual bool start(TC_STRINGVIEW, TC_STRINGVIEW, const QXmlStreamAttributes&) override;
-  virtual bool   end(TC_STRINGVIEW, TC_STRINGVIEW) override;
+  virtual bool start(QStringView, QStringView, const QXmlStreamAttributes&) override;
+  virtual bool   end(QStringView, QStringView) override;
 };
 
 class ImagesHandler : public StateHandler {
@@ -258,11 +263,11 @@ public:
   ImagesHandler(StateData* data) : StateHandler(data) {}
   virtual ~ImagesHandler() {}
 
-  virtual bool start(TC_STRINGVIEW, TC_STRINGVIEW, const QXmlStreamAttributes&) override;
-  virtual bool   end(TC_STRINGVIEW, TC_STRINGVIEW) override;
+  virtual bool start(QStringView, QStringView, const QXmlStreamAttributes&) override;
+  virtual bool   end(QStringView, QStringView) override;
 
 private:
-  virtual StateHandler* nextHandlerImpl(TC_STRINGVIEW, TC_STRINGVIEW) override;
+  virtual StateHandler* nextHandlerImpl(QStringView, QStringView) override;
 };
 
 class ImageHandler : public StateHandler {
@@ -271,8 +276,8 @@ public:
     , m_link(false), m_width(0), m_height(0) {}
   virtual ~ImageHandler() {}
 
-  virtual bool start(TC_STRINGVIEW, TC_STRINGVIEW, const QXmlStreamAttributes&) override;
-  virtual bool   end(TC_STRINGVIEW, TC_STRINGVIEW) override;
+  virtual bool start(QStringView, QStringView, const QXmlStreamAttributes&) override;
+  virtual bool   end(QStringView, QStringView) override;
 
 private:
   QString m_format;
@@ -287,11 +292,11 @@ public:
   FiltersHandler(StateData* data) : StateHandler(data) {}
   virtual ~FiltersHandler() {}
 
-  virtual bool start(TC_STRINGVIEW, TC_STRINGVIEW, const QXmlStreamAttributes&) override;
-  virtual bool   end(TC_STRINGVIEW, TC_STRINGVIEW) override;
+  virtual bool start(QStringView, QStringView, const QXmlStreamAttributes&) override;
+  virtual bool   end(QStringView, QStringView) override;
 
 private:
-  virtual StateHandler* nextHandlerImpl(TC_STRINGVIEW, TC_STRINGVIEW) override;
+  virtual StateHandler* nextHandlerImpl(QStringView, QStringView) override;
 };
 
 class FilterHandler : public StateHandler {
@@ -299,11 +304,11 @@ public:
   FilterHandler(StateData* data) : StateHandler(data) {}
   virtual ~FilterHandler() {}
 
-  virtual bool start(TC_STRINGVIEW, TC_STRINGVIEW, const QXmlStreamAttributes&) override;
-  virtual bool   end(TC_STRINGVIEW, TC_STRINGVIEW) override;
+  virtual bool start(QStringView, QStringView, const QXmlStreamAttributes&) override;
+  virtual bool   end(QStringView, QStringView) override;
 
 private:
-  virtual StateHandler* nextHandlerImpl(TC_STRINGVIEW, TC_STRINGVIEW) override;
+  virtual StateHandler* nextHandlerImpl(QStringView, QStringView) override;
 };
 
 class FilterRuleHandler : public StateHandler {
@@ -311,8 +316,8 @@ public:
   FilterRuleHandler(StateData* data) : StateHandler(data) {}
   virtual ~FilterRuleHandler() {}
 
-  virtual bool start(TC_STRINGVIEW, TC_STRINGVIEW, const QXmlStreamAttributes&) override;
-  virtual bool   end(TC_STRINGVIEW, TC_STRINGVIEW) override;
+  virtual bool start(QStringView, QStringView, const QXmlStreamAttributes&) override;
+  virtual bool   end(QStringView, QStringView) override;
 };
 
 class BorrowersHandler : public StateHandler {
@@ -320,11 +325,11 @@ public:
   BorrowersHandler(StateData* data) : StateHandler(data) {}
   virtual ~BorrowersHandler() {}
 
-  virtual bool start(TC_STRINGVIEW, TC_STRINGVIEW, const QXmlStreamAttributes&) override;
-  virtual bool   end(TC_STRINGVIEW, TC_STRINGVIEW) override;
+  virtual bool start(QStringView, QStringView, const QXmlStreamAttributes&) override;
+  virtual bool   end(QStringView, QStringView) override;
 
 private:
-  virtual StateHandler* nextHandlerImpl(TC_STRINGVIEW, TC_STRINGVIEW) override;
+  virtual StateHandler* nextHandlerImpl(QStringView, QStringView) override;
 };
 
 class BorrowerHandler : public StateHandler {
@@ -332,11 +337,11 @@ public:
   BorrowerHandler(StateData* data) : StateHandler(data) {}
   virtual ~BorrowerHandler() {}
 
-  virtual bool start(TC_STRINGVIEW, TC_STRINGVIEW, const QXmlStreamAttributes&) override;
-  virtual bool   end(TC_STRINGVIEW, TC_STRINGVIEW) override;
+  virtual bool start(QStringView, QStringView, const QXmlStreamAttributes&) override;
+  virtual bool   end(QStringView, QStringView) override;
 
 private:
-  virtual StateHandler* nextHandlerImpl(TC_STRINGVIEW, TC_STRINGVIEW) override;
+  virtual StateHandler* nextHandlerImpl(QStringView, QStringView) override;
 };
 
 class LoanHandler : public StateHandler {
@@ -345,8 +350,8 @@ public:
     , m_id(-1), m_inCalendar(false) {}
   virtual ~LoanHandler() {}
 
-  virtual bool start(TC_STRINGVIEW, TC_STRINGVIEW, const QXmlStreamAttributes&) override;
-  virtual bool   end(TC_STRINGVIEW, TC_STRINGVIEW) override;
+  virtual bool start(QStringView, QStringView, const QXmlStreamAttributes&) override;
+  virtual bool   end(QStringView, QStringView) override;
 
 private:
   int m_id;

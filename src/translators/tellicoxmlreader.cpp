@@ -77,10 +77,14 @@ bool TellicoXmlReader::readNext(const QByteArray& data_) {
   return !m_xml.hasError() || m_xml.error() == QXmlStreamReader::PrematureEndOfDocumentError;
 }
 
+bool TellicoXmlReader::isComplete() const {
+  return !m_xml.hasError() && m_xml.tokenType() == QXmlStreamReader::EndDocument;
+}
+
 QString TellicoXmlReader::errorString() const {
   // for custom errors, include the line and column number
   return m_xml.error() == QXmlStreamReader::CustomError ?
-    QString::fromLatin1("Fatal parsing error in line %1, column %2. %3")
+    QStringLiteral("Fatal parsing error in line %1, column %2. %3")
                    .arg(m_xml.lineNumber())
                    .arg(m_xml.columnNumber())
                    .arg(m_xml.errorString()) :
@@ -105,6 +109,14 @@ void TellicoXmlReader::setLoadImages(bool loadImages_) {
 
 void TellicoXmlReader::setShowImageLoadErrors(bool showImageErrors_) {
   m_data->showImageLoadErrors = showImageErrors_;
+}
+
+void TellicoXmlReader::setImagePathsAsLinks(bool imagePathsAsLinks_) {
+  m_data->imagePathsAsLinks = imagePathsAsLinks_;
+}
+
+void TellicoXmlReader::setExtendAllowedValues(bool extendAllowed_) {
+  m_data->extendAllowedValues = extendAllowed_;
 }
 
 void TellicoXmlReader::handleStart() {

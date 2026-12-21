@@ -41,7 +41,7 @@ using Tellico::BibtexHandler;
 
 BibtexHandler::StringListHash BibtexHandler::s_utf8LatexMap;
 BibtexHandler::QuoteStyle BibtexHandler::s_quoteStyle = BibtexHandler::BRACES;
-const QRegularExpression BibtexHandler::s_badKeyChars(QLatin1String("[^0-9a-zA-Z-]"));
+const QRegularExpression BibtexHandler::s_badKeyChars(QStringLiteral("[^0-9a-zA-Z-]"));
 
 QStringList BibtexHandler::bibtexKeys(const Tellico::Data::EntryList& entries_) {
   QStringList keys;
@@ -113,11 +113,7 @@ QString BibtexHandler::bibtexKey(const QString& author_, const QString& title_, 
       key += author_.section(QLatin1Char(','), 0, 0).toLower() + QLatin1Char('-');
     }
   }
-#if (QT_VERSION < QT_VERSION_CHECK(5, 14, 0))
-  QStringList words = title_.split(QLatin1Char(' '), QString::SkipEmptyParts);
-#else
   QStringList words = title_.split(QLatin1Char(' '), Qt::SkipEmptyParts);
-#endif
   foreach(const QString& word, words) {
     key += word.at(0).toLower();
   }
@@ -214,11 +210,7 @@ QString BibtexHandler::exportText(const QString& text_, const QStringList& macro
   QStringList list;
 
 // first, split the text
-#if (QT_VERSION < QT_VERSION_CHECK(5, 14, 0))
-  const QStringList tokens = text.split(QLatin1Char('#'), QString::KeepEmptyParts);
-#else
   const QStringList tokens = text.split(QLatin1Char('#'), Qt::KeepEmptyParts);
-#endif
   foreach(const QString& token, tokens) {
     // check to see if token is a macro
     if(macros_.indexOf(token.trimmed()) == -1) {
@@ -239,8 +231,8 @@ QString BibtexHandler::exportText(const QString& text_, const QStringList& macro
 QString& BibtexHandler::cleanText(QString& text_) {
   // FIXME: need to improve this for removing all Latex entities
 //  QRegularExpression rx(QLatin1String("(?=[^\\\\])\\\\.+\\{"));
-  static const QRegularExpression rx(QLatin1String("\\\\.+?\\{"));
-  static const QRegularExpression brackets(QLatin1String("[{}]"));
+  static const QRegularExpression rx(QStringLiteral("\\\\.+?\\{"));
+  static const QRegularExpression brackets(QStringLiteral("[{}]"));
   text_.remove(rx);
   text_.remove(brackets);
   return text_;

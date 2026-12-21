@@ -23,11 +23,11 @@
  ***************************************************************************/
 
 #include "omdbfetcher.h"
+#include "ratelimiter.h"
 #include "../collections/videocollection.h"
 #include "../images/imagefactory.h"
 #include "../utils/guiproxy.h"
-#include "../core/filehandler.h"
-#include "../utils/mapvalue.h"
+#include "../utils/objvalue.h"
 #include "../tellico_debug.h"
 
 #include <KLocalizedString>
@@ -46,10 +46,27 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QUrlQuery>
+#include <QApplicationStatic>
+
+using namespace Qt::Literals::StringLiterals;
 
 namespace {
   static const int OMDB_MAX_RETURNS_TOTAL = 20;
   static const char* OMDB_API_URL = "https://www.omdbapi.com";
+
+  QList<Tellico::Fetch::RateLimiter::Tier> omdbTiers() {
+    using namespace std::chrono_literals;
+    // https://rapidapi.com/justinhartman/api/omdb-api4/pricing
+    return {{u"daily"_s, 1000, 60min}};
+  }
+
+  Q_APPLICATION_STATIC(Tellico::Fetch::RateLimiter,
+                       s_omdbRateLimiter,
+                       omdbTiers())
+
+  Tellico::Fetch::RateLimiter& omdbLimiter() {
+    return *s_omdbRateLimiter;
+  }
 }
 
 using namespace Tellico;
@@ -61,8 +78,7 @@ OMDBFetcher::OMDBFetcher(QObject* parent_)
   //  setLimit(OMDB_MAX_RETURNS_TOTAL);
 }
 
-OMDBFetcher::~OMDBFetcher() {
-}
+OMDBFetcher::~OMDBFetcher() = default;
 
 QString OMDBFetcher::source() const {
   return m_name.isEmpty() ? defaultName() : m_name;
@@ -128,6 +144,9 @@ void OMDBFetcher::continueSearch() {
   m_job = KIO::storedGet(u, KIO::NoReload, KIO::HideProgressInfo);
   KJobWidgets::setWindow(m_job, GUI::Proxy::widget());
   connect(m_job.data(), &KJob::result, this, &OMDBFetcher::slotComplete);
+  if(!omdbLimiter().addJob(m_job)) {
+    stop();
+  }
 }
 
 void OMDBFetcher::stop() {
@@ -139,7 +158,7 @@ void OMDBFetcher::stop() {
     m_job = nullptr;
   }
   m_started = false;
-  emit signalDone(this);
+  Q_EMIT signalDone(this);
 }
 
 Tellico::Data::EntryPtr OMDBFetcher::fetchEntryHook(uint uid_) {
@@ -159,7 +178,8 @@ Tellico::Data::EntryPtr OMDBFetcher::fetchEntryHook(uint uid_) {
     q.addQueryItem(QStringLiteral("i"), id);
     q.addQueryItem(QStringLiteral("apikey"), m_apiKey);
     u.setQuery(q);
-    QByteArray data = FileHandler::readDataFile(u, true);
+    auto job = KIO::storedGet(u, KIO::NoReload, KIO::HideProgressInfo);
+    const auto data = omdbLimiter().execJob(job) ? job->data() : QByteArray();
 #if 0
     myWarning() << "Remove debug2 from omdbfetcher.cpp";
     QFile f(QString::fromLatin1("/tmp/test2.json"));
@@ -170,7 +190,7 @@ Tellico::Data::EntryPtr OMDBFetcher::fetchEntryHook(uint uid_) {
     f.close();
 #endif
     QJsonDocument doc = QJsonDocument::fromJson(data);
-    populateEntry(entry, doc.object().toVariantMap(), true);
+    populateEntry(entry, doc.object(), true);
   }
 
   // image might still be a URL
@@ -196,7 +216,7 @@ Tellico::Fetch::FetchRequest OMDBFetcher::updateRequest(Data::EntryPtr entry_) {
     imdb = entry_->field(QStringLiteral("imdb-id"));
   }
   if(!imdb.isEmpty()) {
-    QRegularExpression ttRx(QStringLiteral("tt\\d+"));
+    static const QRegularExpression ttRx(QStringLiteral("tt\\d+"));
     auto ttMatch = ttRx.match(imdb);
     if(ttMatch.hasMatch()) {
       return FetchRequest(Raw, QStringLiteral("type=movie&r=json&i=") + ttMatch.captured());
@@ -224,7 +244,7 @@ void OMDBFetcher::slotComplete(KJob* job_) {
     return;
   }
 
-  QByteArray data = job->data();
+  const auto data = job->data();
   if(data.isEmpty()) {
     myDebug() << "no data";
     stop();
@@ -264,23 +284,21 @@ void OMDBFetcher::slotComplete(KJob* job_) {
 #endif
 
   QJsonDocument doc = QJsonDocument::fromJson(data);
-  QVariantMap result = doc.object().toVariantMap();
+  const auto result = doc.object();
 
-  const bool response = result.value(QStringLiteral("Response")).toBool();
-  if(!response) {
+  if(objValue(result, "Response") != QLatin1StringView("True")) {
     // a lack of results is considered an error
     // don't show a user alert for that
-    myDebug() << "Error:" << result.value(QStringLiteral("Error")).toString();
+    myDebug() << "Error:" << result.value(QLatin1StringView("Error"));
 //    message(result.value(QStringLiteral("Error")).toString(), MessageHandler::Error);
     stop();
     return;
   }
 
-  const QString search = QStringLiteral("Search");
-  QVariantList resultList = result.value(search).toList();
+  auto resultList = result[QLatin1StringView("Search")].toArray();
   if(resultList.isEmpty()) {
     // might be a single result
-    if(result.contains(QLatin1String("Title"))) {
+    if(result.contains(QLatin1StringView("Title"))) {
       resultList << result;
     } else {
       myDebug() << "no results";
@@ -292,14 +310,14 @@ void OMDBFetcher::slotComplete(KJob* job_) {
   // if the search was a Raw update, then fully populate it
   // and wipe the imdb-id value
   const bool fullResult = request().key() == Fetch::Raw &&
-                          !result.contains(search);
+                          !result.contains(QLatin1StringView("Search"));
 
   int count = 0;
-  foreach(const QVariant& result, resultList) {
+  for(const auto& result : std::as_const(resultList)) {
 //    myDebug() << "found result:" << result;
 
     Data::EntryPtr entry(new Data::Entry(coll));
-    populateEntry(entry, result.toMap(), fullResult);
+    populateEntry(entry, result.toObject(), fullResult);
     if(fullResult) {
       // indicate it's already fully populated
       entry->setField(QStringLiteral("imdb-id"), QString());
@@ -307,7 +325,7 @@ void OMDBFetcher::slotComplete(KJob* job_) {
 
     FetchResult* r = new FetchResult(this, entry);
     m_entries.insert(r->uid, entry);
-    emit signalResultFound(r);
+    Q_EMIT signalResultFound(r);
     ++count;
     if(count >= OMDB_MAX_RETURNS_TOTAL) {
       break;
@@ -317,16 +335,16 @@ void OMDBFetcher::slotComplete(KJob* job_) {
   stop();
 }
 
-void OMDBFetcher::populateEntry(Data::EntryPtr entry_, const QVariantMap& resultMap_, bool fullData_) {
-  entry_->setField(QStringLiteral("imdb-id"), mapValue(resultMap_, "imdbID"));
-  entry_->setField(QStringLiteral("title"), mapValue(resultMap_, "Title"));
-  entry_->setField(QStringLiteral("year"),  mapValue(resultMap_, "Year"));
+void OMDBFetcher::populateEntry(Data::EntryPtr entry_, const QJsonObject& obj_, bool fullData_) {
+  entry_->setField(QStringLiteral("imdb-id"), objValue(obj_, "imdbID"));
+  entry_->setField(QStringLiteral("title"), objValue(obj_, "Title"));
+  entry_->setField(QStringLiteral("year"), objValue(obj_, "Year"));
 
   if(!fullData_) {
     return;
   }
 
-  const QString cert = mapValue(resultMap_, "Rated");
+  const QString cert = objValue(obj_, "Rated");
   Data::FieldPtr certField = entry_->collection()->fieldByName(QStringLiteral("certification"));
   if(certField) {
     foreach(const QString& value, certField->allowed()) {
@@ -336,37 +354,40 @@ void OMDBFetcher::populateEntry(Data::EntryPtr entry_, const QVariantMap& result
       }
     }
   }
-  static const QRegularExpression nondigitsRx(QLatin1String("[^\\d]"));
-  entry_->setField(QStringLiteral("running-time"),
-                   mapValue(resultMap_, "Runtime").remove(nondigitsRx));
 
-  const QStringList genres = mapValue(resultMap_, "Genre").split(QStringLiteral(", "));
+  const QString commaSpace(QStringLiteral(", "));
+
+  static const QRegularExpression nondigitsRx(QStringLiteral("[^\\d]"));
+  entry_->setField(QStringLiteral("running-time"),
+                   objValue(obj_, "Runtime").remove(nondigitsRx));
+
+  const QStringList genres = objValue(obj_, "Genre").split(commaSpace);
   entry_->setField(QStringLiteral("genre"), genres.join(FieldFormat::delimiterString()));
 
-  const QStringList directors = mapValue(resultMap_, "Director").split(QStringLiteral(", "));
+  const QStringList directors = objValue(obj_, "Director").split(commaSpace);
   entry_->setField(QStringLiteral("director"), directors.join(FieldFormat::delimiterString()));
 
-  QStringList writers = mapValue(resultMap_, "Writer").split(QStringLiteral(", "));
+  QStringList writers = objValue(obj_, "Writer").split(commaSpace);
   // some writers have parentheticals, remove those
-  static const QRegularExpression parenRx(QLatin1String("\\s*\\(.+\\)\\s*"));
+  static const QRegularExpression parenRx(QStringLiteral("\\s*\\(.+\\)\\s*"));
   entry_->setField(QStringLiteral("writer"),
                    writers.replaceInStrings(parenRx, QString())
                           .join(FieldFormat::delimiterString()));
 
-  const QStringList producers = mapValue(resultMap_, "Producer").split(QStringLiteral(", "));
+  const QStringList producers = objValue(obj_, "Producer").split(commaSpace);
   entry_->setField(QStringLiteral("producer"), producers.join(FieldFormat::delimiterString()));
 
-  const QStringList actors = mapValue(resultMap_, "Actors").split(QStringLiteral(", "));
+  const QStringList actors = objValue(obj_, "Actors").split(commaSpace);
   entry_->setField(QStringLiteral("cast"), actors.join(FieldFormat::rowDelimiterString()));
 
-  const QStringList countries = mapValue(resultMap_, "Country").split(QStringLiteral(", "));
+  const QStringList countries = objValue(obj_, "Country").split(commaSpace);
   entry_->setField(QStringLiteral("nationality"), countries.join(FieldFormat::delimiterString()));
 
-  const QStringList langs = mapValue(resultMap_, "Language").split(QStringLiteral(", "));
+  const QStringList langs = objValue(obj_, "Language").split(commaSpace);
   entry_->setField(QStringLiteral("language"), langs.join(FieldFormat::delimiterString()));
 
-  entry_->setField(QStringLiteral("cover"), mapValue(resultMap_, "Poster"));
-  entry_->setField(QStringLiteral("plot"), mapValue(resultMap_, "Plot"));
+  entry_->setField(QStringLiteral("cover"), objValue(obj_, "Poster"));
+  entry_->setField(QStringLiteral("plot"), objValue(obj_, "Plot"));
 
   const QString imdb(QStringLiteral("imdb"));
   if(optionalFields().contains(imdb)) {

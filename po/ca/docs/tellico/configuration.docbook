@@ -155,7 +155,7 @@
 >. </para>
 
 <para
->Finalment, quan els camps d'imatge s'inclouen en la impressió, les imatges es poden canviar de mida, mentre es manté la seva relació d'aspecte. L'amplada i l'alçada màximes defineixen la mida més gran possible de la imatge, si bé mai serà augmentada. </para>
+>Finalment, quan els camps d'imatge s'inclouen en la impressió, les imatges es poden canviar de mida, mentre es manté la seva relació d'aspecte. L'amplada i l'altura màximes defineixen la mida més gran possible de la imatge, si bé mai serà augmentada. </para>
 </sect1>
 
 <sect1 id="template-options">
@@ -185,9 +185,7 @@
 > fent clic al botó <guilabel
 >Baixa</guilabel
 >. Qualsevol plantilla instal·lada per l'usuari també es pot suprimir. Les plantilles d'entrada es desen a <filename class="directory"
->$<envar
->KDEHOME</envar
->/share/apps/tellico/entry-templates/</filename
+>~/.local/share/tellico/entry-templates/</filename
 >. </para>
 
 <para
@@ -233,6 +231,12 @@
 ><simpara
 ><link linkend="isbndb"
 >ISBNdb.com</link
+>,</simpara
+></listitem>
+<listitem
+><simpara
+><link linkend="hardcover"
+>Hardcover</link
 >,</simpara
 ></listitem>
 <listitem
@@ -296,6 +300,12 @@
 ><simpara
 ><link linkend="musicbrainz"
 >MusicBrainz.org</link
+>,</simpara
+></listitem>
+<listitem
+><simpara
+><link linkend="itunes"
+>iTunes</link
 >,</simpara
 ></listitem>
 <!-- video games -->
@@ -457,7 +467,7 @@
 >Per a utilitzar una de les biblioteques preestablertes, marqueu la casella i seleccioneu la biblioteca. Les altres entrades de configuració es desactivaran. Si necessiteu ajustar la informació manualment, desmarqueu la casella preestablerta. </para>
 
 <para
->El port predeterminat per a l'accés a z39.50 és el 210, però alguns servidors poden utilitzar un de diferent. El &appname; assumeix que el servidor utilitza la codificació de caràcters MARC-8, llevat que es configuri una altra. Si s'utilitza una codificació de caràcters incorrecta, podrà aparèixer un missatge d'error a la sortida del programa, o potser no s'obtenen entrades. </para>
+>El port predeterminat per a l'accés a z39.50 és el 210, però alguns servidors en poden utilitzar un de diferent. El &appname; assumeix que el servidor utilitza la codificació de caràcters MARC-8, llevat que es configuri una altra. Si s'utilitza una codificació de caràcters incorrecta, podrà aparèixer un missatge d'error a la sortida del programa, o potser no s'obtenen entrades. </para>
 
 <para
 >Alguns servidors requereixen un nom d'usuari i contrasenya d'accés. El &appname; pot utilitzar i desar aquesta contrasenya, però cal tenir en compte que s'escriurà al fitxer de configuració del &appname; en text net i que no és segur. Per a la majoria dels servidors públics, els camps de nom d'usuari i contrasenya es poden deixar buits. </para>
@@ -469,11 +479,28 @@
 >Servidors SRU</title>
 
 <para
->SRU significa <ulink url="http://www.loc.gov/standards/sru/"
+><acronym
+>SRU</acronym
+> significa <ulink url="http://www.loc.gov/standards/sru/"
 >Search/Retrieve via &URL; (Cerca i obtén via &URL;)</ulink
-> i és un protocol de cerca estàndard per a les cerques a Internet. Algunes biblioteques l'utilitzen per a proporcionar accés als seus catàlegs de dades. Entre elles, la <ulink url="http://www.loc.gov/z3950/lcserver.html#oppr"
+> i és un protocol de cerca estàndard de cerques a Internet. Algunes biblioteques l'utilitzen per a proporcionar accés als seus catàlegs de dades. Entre elles, la <ulink url="http://www.loc.gov/z3950/lcserver.html#oppr"
 >Biblioteca del Congrés dels EUA</ulink
 > probablement és la més coneguda. </para>
+
+<para
+>Es poden afegir camps personalitzats per ajustar la interacció del Tellico amb el servidor SRU. Per a substituir protocols de consulta en particular, utilitzeu el prefix x-tellico i el nom de camp desitjat. Per exemple, per a consultar un ISBN utilitzant l'esquema «bib» en lloc de l'esquema de «bath», establiu <userinput
+>x-tellico-isbn</userinput
+>=<userinput
+>bib.isbn</userinput
+>. El &tellico; també pot fer la petició SRU pel mètode POST, si <userinput
+>x-tellico-method</userinput
+>=<userinput
+>POST</userinput
+>. Per tal de substituir l'esquema de registre, afegiu un paràmetre de camp personalitzat <userinput
+>recordSchema</userinput
+>=<userinput
+>unimarcXchange</userinput
+>. </para>
 
 <screenshot>
 <mediaobject>
@@ -511,12 +538,21 @@
 </sect3>
 
 <sect3 id="isbndb">
-<title
+  <title
 >ISBNdb.com</title>
-<para
+  <para
 ><ulink url="http://isbndb.com"
 >ISBNdb.com</ulink
 > és una base de dades de llibres en línia, des de biblioteques a tot el món. </para>
+</sect3>
+
+<sect3 id="hardcover">
+  <title
+>Hardcover</title>
+  <para
+><ulink url="https://hardcover.app"
+>Hardcover</ulink
+> és una xarxa social i un seguidor de lectura. </para>
 </sect3>
 
 <sect3 id="openlibrary">
@@ -642,6 +678,15 @@
 ><ulink url="http://musicbrainz.org"
 >MusicBrainz.org</ulink
 > és una base de dades de metadades comunitària de música que intenta crear un lloc d'informació de música exhaustiu. </para>
+</sect3>
+
+<sect3 id="itunes">
+  <title
+>iTunes Search</title>
+  <para
+>La <ulink url="https://performance-partners.apple.com/search-api"
+>iTunes Search</ulink
+> proporciona informació sobre el contingut de la iTunes Store i l'Apple Books Store. Podeu cercar molt contingut, incloent-hi llibres, pel·lícules, pòdcasts, música, vídeos musicals, audiollibres i programes de TV. </para>
 </sect3>
 
 </sect2>

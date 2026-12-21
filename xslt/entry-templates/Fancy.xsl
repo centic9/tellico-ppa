@@ -36,8 +36,12 @@
 <xsl:param name="color1"/> <!-- highlighted text color -->
 <xsl:param name="color2"/> <!-- highlighted background color -->
 <xsl:param name="linkcolor"/> <!-- link color -->
+<xsl:param name="gradient_bg"/> <!-- gradient background data url -->
+<xsl:param name="gradient_header"/> <!-- gradient header data url -->
 
 <xsl:param name="collection-file"/> <!-- might have a link to parent collection -->
+<!-- which field is the title -->
+<xsl:param name="title-name" select="'title'"/>
 
 <xsl:key name="fieldsByName" match="tc:field" use="@name"/>
 <xsl:key name="fieldsByCat" match="tc:field" use="@category"/>
@@ -80,7 +84,7 @@
     font-size: <xsl:value-of select="$fontsize"/>pt;
     color: <xsl:value-of select="$fgcolor"/>;
     background-color: <xsl:value-of select="$bgcolor"/>;
-    background-image: url(<xsl:value-of select="concat($imgdir, 'gradient_bg.png')"/>);
+    background-image: url(<xsl:value-of select="$gradient_bg"/>);
     background-repeat: repeat;
   }
   h1 {
@@ -89,7 +93,7 @@
     font-size: 1.8em;
     color: <xsl:value-of select="$color1"/>;
     background-color: <xsl:value-of select="$color2"/>;
-    background-image: url(<xsl:value-of select="concat($imgdir, 'gradient_header.png')"/>);
+    background-image: url(<xsl:value-of select="$gradient_header"/>);
     background-repeat: repeat-x;
     border-bottom: 1px outset black;
     text-align: center;
@@ -123,7 +127,7 @@
     top: 2px;
     text-align: right;
     color: <xsl:value-of select="$color1"/>;
-    background-color: <xsl:value-of select="$color2"/>;
+    background-color: transparent;
   }
   div#content {
     padding-left: 1%;
@@ -143,7 +147,7 @@
   h2 {
     color: <xsl:value-of select="$color1"/>;
     background-color: <xsl:value-of select="$color2"/>;
-    background-image: url(<xsl:value-of select="concat($imgdir, 'gradient_header.png')"/>);
+    background-image: url(<xsl:value-of select="$gradient_header"/>);
     background-repeat: repeat-x;
     border-bottom: 1px outset;
     border-color: <xsl:value-of select="$fgcolor"/>;
@@ -210,7 +214,7 @@
   }
   </style>
   <title>
-   <xsl:value-of select="tc:collection[1]/tc:entry[1]//tc:title[1]"/>
+   <xsl:value-of select="tc:collection[1]/tc:entry[1]//*[local-name() = $title-name][1]"/>
    <xsl:text>&#xa0;&#8211; </xsl:text>
    <xsl:value-of select="tc:collection[1]/@title"/>
   </title>
@@ -240,9 +244,9 @@
  </xsl:if>
 
  <!-- first, show the title -->
- <xsl:if test=".//tc:title">
+ <xsl:if test=".//*[local-name() = $title-name]">
   <h1>
-   <xsl:for-each select=".//tc:title">
+   <xsl:for-each select=".//*[local-name() = $title-name]">
     <xsl:value-of select="."/>
     <xsl:if test="position() &lt; last()">
      <br/>
@@ -320,7 +324,7 @@
   </xsl:for-each>
 
   <xsl:for-each select="key('loansByEntry', tc:id)">
-   <div class="container">
+   <div class="container" style="width: 50%; display: block; float: left;">
     <div class="category">
      <h2><i18n>Loan</i18n></h2>
      <table>
@@ -367,7 +371,7 @@
 
  <xsl:variable name="n" select="count($entry//*[key('fieldsByName',local-name(.))/@category=$category and
                                                 key('fieldsByName',local-name(.))/@name != 'id' and
-                                                key('fieldsByName',local-name(.))/@name != 'title' and
+                                                key('fieldsByName',local-name(.))/@name != $title-name and
                                                 key('fieldsByName',local-name(.))/@name != 'cdate' and
                                                 key('fieldsByName',local-name(.))/@name != 'mdate'])"/>
  <!-- only output if there are fields in this category
@@ -473,7 +477,7 @@
       <tbody>
        <!-- already used title, so skip it -->
        <!-- don't show id or internal dates either -->
-       <xsl:for-each select="$fields[@name != 'title' and @name != 'id' and @name != 'cdate' and @name != 'mdate']">
+       <xsl:for-each select="$fields[@name != $title-name and @name != 'id' and @name != 'cdate' and @name != 'mdate']">
         <tr>
          <th class="fieldName">
           <xsl:value-of select="@title"/>

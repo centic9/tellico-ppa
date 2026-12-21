@@ -45,32 +45,38 @@ namespace {
   }
 }
 
-Tellico::StringComparison* Tellico::StringComparison::create(Data::FieldPtr field_) {
+std::unique_ptr<Tellico::StringComparison> Tellico::StringComparison::create(Data::FieldPtr field_) {
   if(!field_) {
     myWarning() << "No field for creating a string comparison";
     return nullptr;
   }
+  StringComparison* comp = nullptr;
   if(field_->type() == Data::Field::Number || field_->type() == Data::Field::Rating) {
-    return new NumberComparison();
+    comp = new NumberComparison();
   } else if(field_->type() == Data::Field::Bool) {
-    return new BoolComparison();
+    comp = new BoolComparison();
   } else if(field_->type() == Data::Field::Date || field_->formatType() == FieldFormat::FormatDate) {
-    return new ISODateComparison();
+    comp =  new ISODateComparison();
   } else if(field_->formatType() == FieldFormat::FormatTitle) {
-    return new TitleComparison();
-  } else if(field_->property(QStringLiteral("lcc")) == QLatin1String("true") ||
-            field_->name() == QLatin1String("lcc")) {
+    comp = new TitleComparison();
+  } else if(field_->property(QStringLiteral("lcc")) == QLatin1StringView("true") ||
+            field_->name() == QLatin1StringView("lcc")) {
     // allow LCC comparison if LCC property is set, or if the name is lcc
-    return new LCCComparison();
+    comp = new LCCComparison();
+  } else {
+    comp = new StringComparison();
   }
-  return new StringComparison();
+  return std::unique_ptr<StringComparison>(comp);
 }
 
 Tellico::StringComparison::StringComparison() {
+  m_collator.setNumericMode(true);
 }
 
 int Tellico::StringComparison::compare(const QString& str1_, const QString& str2_) {
-  return str1_.localeAwareCompare(str2_);
+  // use natural sort, bug 529991
+  const int ret = m_collator.compare(str1_, str2_);
+  return ret > 0 ? 1 : (ret < 0 ? -1 : 0);
 }
 
 Tellico::BoolComparison::BoolComparison() : StringComparison() {
@@ -89,11 +95,10 @@ Tellico::TitleComparison::TitleComparison() : StringComparison() {
 
 int Tellico::TitleComparison::compare(const QString& str1_, const QString& str2_) {
   // sortKeyTitle compares against the article list (which is already in lower-case)
-  // additionally, we want lower case for localeAwareCompare
+  // additionally, we want lower case for the comparison
   const QString title1 = FieldFormat::sortKeyTitle(str1_.toLower());
   const QString title2 = FieldFormat::sortKeyTitle(str2_.toLower());
-  const int ret = title1.localeAwareCompare(title2);
-  return ret > 0 ? 1 : (ret < 0 ? -1 : 0);
+  return StringComparison::compare(title1, title2);
 }
 
 Tellico::NumberComparison::NumberComparison() : StringComparison() {
@@ -101,21 +106,27 @@ Tellico::NumberComparison::NumberComparison() : StringComparison() {
 
 int Tellico::NumberComparison::compare(const QString& str1_, const QString& str2_) {
   bool ok1, ok2;
-  float num1 = 0, num2 = 0;
+  // Use double for 64-bit precision
+  double num1 = 0, num2 = 0;
 
   const QStringList values1 = FieldFormat::splitValue(str1_);
   const QStringList values2 = FieldFormat::splitValue(str2_);
   int index = 0;
   do {
     if((ok1 = index < values1.count())) {
-      num1 = values1.at(index).toFloat(&ok1);
+      num1 = values1.at(index).toDouble(&ok1);
     }
     if((ok2 = index < values2.count())) {
-      num2 = values2.at(index).toFloat(&ok2);
+      num2 = values2.at(index).toDouble(&ok2);
     }
     if(ok1 && ok2) {
       if(!qFuzzyCompare(num1, num2)) {
-        const float ret = num1 - num2;
+        const double ret = num1 - num2;
+
+        // Prevent integer overflow for values outside the 32-bit int range
+        if (ret <= std::numeric_limits<int>::min()) return -1;
+        if (ret >= std::numeric_limits<int>::max()) return 1;
+
         // if abs(ret) < 0.5, we want to round up/down to -1 or 1
         // so that comparing 0.2 to 0.4 yields 1, for example, and not 0
         return ret < 0 ? qMin(-1, qRound(ret)) : qMax(1, qRound(ret));
@@ -137,13 +148,13 @@ int Tellico::NumberComparison::compare(const QString& str1_, const QString& str2
 // http://library.dts.edu/Pages/RM/Helps/lc_call.shtml
 
 Tellico::LCCComparison::LCCComparison() : StringComparison(),
-  m_regexp(QLatin1String("^([A-Z]+)"
-                         "(\\d+(?:\\.\\d+)?)"
-                         "\\.?([A-Z]*)"
-                         "(\\d*)"
-                         "\\.?([A-Z]*)"
-                         "(\\d*)"
-                         "(?: (.+))?")) {
+  m_regexp(QStringLiteral("^([A-Z]+)"
+                          "(\\d+(?:\\.\\d+)?)"
+                          "\\.?([A-Z]*)"
+                          "(\\d*)"
+                          "\\.?([A-Z]*)"
+                          "(\\d*)"
+                          "(?: (.+))?")) {
 }
 
 int Tellico::LCCComparison::compare(const QString& str1_, const QString& str2_) {
@@ -208,11 +219,7 @@ int Tellico::ISODateComparison::compare(const QString& str1, const QString& str2
   // so dates would sort as expected without padding month and day with zero
   // and accounting for "current year - 1 - 1" default scheme
   const QDate now = QDate::currentDate();
-#if (QT_VERSION < QT_VERSION_CHECK(5, 14, 0))
-  QStringList dlist1 = str1.split(QLatin1Char('-'), QString::KeepEmptyParts);
-#else
   QStringList dlist1 = str1.split(QLatin1Char('-'), Qt::KeepEmptyParts);
-#endif
   bool ok = true;
   int y1 = dlist1.count() > 0 ? dlist1[0].toInt(&ok) : now.year();
   if(!ok) {
@@ -228,11 +235,7 @@ int Tellico::ISODateComparison::compare(const QString& str1, const QString& str2
   }
   QDate date1(y1, m1, d1);
 
-#if (QT_VERSION < QT_VERSION_CHECK(5, 14, 0))
-  QStringList dlist2 = str2.split(QLatin1Char('-'), QString::KeepEmptyParts);
-#else
   QStringList dlist2 = str2.split(QLatin1Char('-'), Qt::KeepEmptyParts);
-#endif
   int y2 = dlist2.count() > 0 ? dlist2[0].toInt(&ok) : now.year();
   if(!ok) {
     y2 = now.year();

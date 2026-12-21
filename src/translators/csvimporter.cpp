@@ -31,6 +31,7 @@
 #include "../collectionfactory.h"
 #include "../gui/collectiontypecombo.h"
 #include "../utils/stringset.h"
+#include "../images/imagefactory.h"
 
 #include <KComboBox>
 #include <KSharedConfig>
@@ -56,29 +57,15 @@
 
 using Tellico::Import::CSVImporter;
 
-CSVImporter::CSVImporter(const QUrl& url_) : Tellico::Import::TextImporter(url_),
-    m_collType(-1),
-    m_existingCollection(nullptr),
-    m_firstRowHeader(false),
-    m_delimiter(QStringLiteral(",")),
-    m_cancelled(false),
-    m_widget(nullptr),
-    m_comboColl(nullptr),
-    m_checkFirstRowHeader(nullptr),
-    m_radioComma(nullptr),
-    m_radioSemicolon(nullptr),
-    m_radioTab(nullptr),
-    m_radioOther(nullptr),
-    m_editOther(nullptr),
-    m_editColDelimiter(nullptr),
-    m_editRowDelimiter(nullptr),
-    m_table(nullptr),
-    m_colSpinBox(nullptr),
-    m_comboField(nullptr),
-    m_setColumnBtn(nullptr),
-    m_hasAssignedFields(false),
-    m_isLibraryThing(false),
-    m_parser(new CSVParser(text())) {
+CSVImporter::CSVImporter(const QUrl& url_)
+    : Tellico::Import::TextImporter(url_)
+    , m_parser(new CSVParser(text())) {
+  m_parser->setDelimiter(m_delimiter);
+}
+
+CSVImporter::CSVImporter(const QString& text_)
+    : Tellico::Import::TextImporter(text_)
+    , m_parser(new CSVParser(text_)) {
   m_parser->setDelimiter(m_delimiter);
 }
 
@@ -100,9 +87,10 @@ Tellico::Data::CollPtr CSVImporter::collection() {
   if(m_fieldsToImport.isEmpty() && m_table) {
     for(int col = 0; col < m_table->columnCount(); ++col) {
       QString t = m_table->horizontalHeaderItem(col)->text();
-      if(m_coll->fieldByTitle(t)) {
+      auto f = m_coll->fieldByTitle(t);
+      if(f) {
         m_columnsToImport << col;
-        m_fieldsToImport << m_coll->fieldNameByTitle(t);
+        m_fieldsToImport << f->name();
       }
     }
   }
@@ -164,17 +152,43 @@ Tellico::Data::CollPtr CSVImporter::collection() {
           value.truncate(10);
         }
       }
+      if(fieldType == Data::Field::Image) {
+        // try to import as a absolute or relative link
+        // follow same logic as in CollectionHandler::end(..)
+        QUrl u(value);
+        if(u.isRelative()) {
+          if(url().isEmpty()) {
+            // assume a local file, as fromUserInput() would do
+            u = QUrl::fromLocalFile(value);
+          } else {
+            u = url().resolved(u);
+          }
+        }
+        // TODO: data: urls?
+        if(u.isValid() && (u.isLocalFile() || !u.host().isEmpty())) {
+          value = ImageFactory::addImage(u,
+                                         options() ^ ImportShowImageErrors /* quiet */,
+                                         QUrl() /* referrer */,
+                                         m_imageLinksOnly);
+        }
+      } else if(fieldType == Data::Field::Date ||
+                m_coll->fieldByName(currentFieldName)->formatType() == FieldFormat::FormatDate) {
+        // allow for '/' in addition to '-' for ISO date format
+        value.replace(QLatin1Char('/'), QLatin1Char('-'));
+      }
       bool success = entry->setField(currentFieldName, value);
       // we might need to add a new allowed value
       // assume that if the user is importing the value, it should be allowed
-      if(!success && fieldType == Data::Field::Choice) {
+      if(!success && fieldType == Data::Field::Choice && options() & ImportExtendAllowed) {
         Data::FieldPtr f = m_coll->fieldByName(currentFieldName);
-        StringSet allow;
-        allow.add(f->allowed());
-        allow.add(value);
-        f->setAllowed(allow.values());
-        m_coll->modifyField(f);
-        success = entry->setField(currentFieldName, value);
+        if(f) {
+          Data::FieldPtr newField(new Data::Field(*f));
+          QStringList allowed = f->allowed();
+          allowed.append(value);
+          newField->setAllowed(allowed);
+          m_coll->modifyField(newField);
+          success = entry->setField(currentFieldName, value);
+        }
       }
       if(empty && success) {
         empty = false;
@@ -186,7 +200,7 @@ Tellico::Data::CollPtr CSVImporter::collection() {
     }
 
     if(showProgress && j%stepSize == 0) {
-      emit signalProgress(this, 100*j/numChars);
+      Q_EMIT signalProgress(this, 100*j/numChars);
       qApp->processEvents();
     }
   }
@@ -197,6 +211,7 @@ Tellico::Data::CollPtr CSVImporter::collection() {
     config.writeEntry("ColumnDelimiter", m_colDelimiter);
     config.writeEntry("RowDelimiter", m_rowDelimiter);
     config.writeEntry("First Row Titles", m_firstRowHeader);
+    config.writeEntry("Image Links", m_imageLinksOnly);
   }
 
   return m_coll;
@@ -223,12 +238,22 @@ QWidget* CSVImporter::widget(QWidget* parent_) {
   m_comboColl->setWhatsThis(i18n("Select the type of collection being imported."));
   void (QComboBox::* activatedInt)(int) = &QComboBox::activated;
   connect(m_comboColl, activatedInt, this, &CSVImporter::slotTypeChanged);
+  hlay->addStretch(10);
 
+  hlay = new QHBoxLayout();
+  vlay->addLayout(hlay);
   m_checkFirstRowHeader = new QCheckBox(i18n("&First row contains field titles"), groupBox);
   m_checkFirstRowHeader->setWhatsThis(i18n("If checked, the first row is used as field titles."));
   connect(m_checkFirstRowHeader, &QAbstractButton::toggled, this, &CSVImporter::slotFirstRowHeader);
   hlay->addWidget(m_checkFirstRowHeader);
 
+  m_checkImageLinks = new QCheckBox(i18n("Import images as links only"), groupBox);
+  m_checkImageLinks->setWhatsThis(i18n("If checked, the image paths will be imported as links "
+                                       "instead of being managed by Tellico directly."));
+  connect(m_checkImageLinks, &QCheckBox::toggled, m_checkImageLinks, [this](bool checked){
+    m_imageLinksOnly = checked;
+  });
+  hlay->addWidget(m_checkImageLinks);
   hlay->addStretch(10);
 
   // use a constant width for the edit boxes. They're 1 or 2 characters long.
@@ -280,12 +305,7 @@ QWidget* CSVImporter::widget(QWidget* parent_) {
   buttonGroup->addButton(m_radioSemicolon);
   buttonGroup->addButton(m_radioTab);
   buttonGroup->addButton(m_radioOther);
-#if (QT_VERSION < QT_VERSION_CHECK(5, 15, 0))
-  void (QButtonGroup::* buttonClickedInt)(int) = &QButtonGroup::buttonClicked;
-  connect(buttonGroup, buttonClickedInt, this, &CSVImporter::slotDelimiter);
-#else
   connect(buttonGroup, &QButtonGroup::idClicked, this, &CSVImporter::slotDelimiter);
-#endif
 
   QHBoxLayout* delimiterLayout2 = new QHBoxLayout();
   vlay->addLayout(delimiterLayout2);
@@ -372,8 +392,10 @@ QWidget* CSVImporter::widget(QWidget* parent_) {
   m_colDelimiter = config.readEntry("ColumnDelimiter", m_colDelimiter);
   m_rowDelimiter = config.readEntry("RowDelimiter", m_rowDelimiter);
   m_firstRowHeader = config.readEntry("First Row Titles", m_firstRowHeader);
+  m_imageLinksOnly = config.readEntry("Image Links", m_imageLinksOnly);
 
   m_checkFirstRowHeader->setChecked(m_firstRowHeader);
+  m_checkImageLinks->setChecked(m_imageLinksOnly);
   if(m_delimiter == QLatin1String(",")) {
     m_radioComma->setChecked(true);
   } else if(m_delimiter == QLatin1String(";")) {

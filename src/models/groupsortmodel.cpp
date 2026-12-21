@@ -33,9 +33,7 @@
 using namespace Tellico;
 using Tellico::GroupSortModel;
 
-GroupSortModel::GroupSortModel(QObject* parent) : AbstractSortModel(parent)
-     , m_entryComparison(nullptr)
-     , m_groupComparison(nullptr) {
+GroupSortModel::GroupSortModel(QObject* parent) : AbstractSortModel(parent) {
 }
 
 GroupSortModel::~GroupSortModel() {
@@ -66,19 +64,28 @@ void GroupSortModel::setEntrySortField(const QString& fieldName_) {
   if(!groupIndex.isValid()) {
     return;
   }
-  QModelIndex entryIndex = index(0, 0, groupIndex);
+  // we need an entry index to get the comparison object
+  // so find the first non-empty group
+  QModelIndex entryIndex;
+  for(int i = 0; i < rowCount(); ++i) {
+    const auto nextGroupIndex = index(i, 0);
+    if(rowCount(nextGroupIndex) > 0) {
+      entryIndex = index(0, 0, nextGroupIndex);
+      break;
+    }
+  }
   if(!entryIndex.isValid()) {
     return;
   }
+
   // possible that field name does not exist in this collection
-  Tellico::FieldComparison* newComp = getEntryComparison(entryIndex, fieldName_);
+  auto newComp = getEntryComparison(entryIndex, fieldName_);
   if(!newComp) {
     return;
   }
-  emit layoutAboutToBeChanged(QList<QPersistentModelIndex>(), QAbstractItemModel::VerticalSortHint);
-  delete m_entryComparison;
-  m_entryComparison = newComp;
-  emit layoutChanged(QList<QPersistentModelIndex>(), QAbstractItemModel::VerticalSortHint);
+  Q_EMIT layoutAboutToBeChanged(QList<QPersistentModelIndex>(), QAbstractItemModel::VerticalSortHint);
+  std::swap(m_entryComparison, newComp);
+  Q_EMIT layoutChanged(QList<QPersistentModelIndex>(), QAbstractItemModel::VerticalSortHint);
   // emitting layoutChanged does not cause the sorting to be refreshed. I can't figure out why
   // but calling invalidate() does. <shrug>
   invalidate();
@@ -87,7 +94,7 @@ void GroupSortModel::setEntrySortField(const QString& fieldName_) {
 bool GroupSortModel::lessThan(const QModelIndex& left_, const QModelIndex& right_) const {
   // if the index have parents, then they represent entries, compare by title
   // calling index.parent() is expensive for the EntryGroupModel
-  /// all we really need to know is whether the parent is valid
+  // all we really need to know is whether the parent is valid
   const bool leftParentValid = sourceModel()->data(left_, ValidParentRole).toBool();
   const bool rightParentValid = sourceModel()->data(right_, ValidParentRole).toBool();
   const bool reverseOrder = (sortOrder() == Qt::DescendingOrder);
@@ -111,13 +118,20 @@ bool GroupSortModel::lessThan(const QModelIndex& left_, const QModelIndex& right
     } else if(!emptyLeft && emptyRight) {
       return reverseOrder ? true : false;
     } else if(emptyLeft && emptyRight) {
-      return reverseOrder ? true : false;
+      return false;
     }
 
-   // if we can get the fields' type, then for certain non-text-only
+    // if we can get the fields' type, then for certain non-text-only
     // types use the sort defined for that type.
     if(!m_groupComparison) {
-      m_groupComparison = getGroupComparison(leftGroup);
+      if(leftGroup && !leftGroup->isEmpty()) {
+        // depend on the group NOT being empty which allows access to the first entry
+        Data::CollPtr coll = leftGroup->first()->collection();
+        if(coll && coll->hasField(leftGroup->fieldName())) {
+          auto f = coll->fieldByName(leftGroup->fieldName());
+          m_groupComparison = StringComparison::create(f);
+        }
+      }
     }
     if(m_groupComparison) {
       return m_groupComparison->compare(leftGroup->groupName(), rightGroup->groupName()) < 0;
@@ -128,50 +142,33 @@ bool GroupSortModel::lessThan(const QModelIndex& left_, const QModelIndex& right
   }
 
   if(!m_entryComparison) {
-    // default to using the title field for sorting
-    m_entryComparison = getEntryComparison(left_, QStringLiteral("title"));
+    // default to using the title field for sorting by calling without a field name
+    m_entryComparison = getEntryComparison(left_, QString());
   }
-  Q_ASSERT(m_entryComparison);
   if(!m_entryComparison) {
     return left_.data().toString().localeAwareCompare(right_.data().toString()) < 0;
   }
   // entries always sort ascending, despite whatever the group order is
-  const bool res =  m_entryComparison->compare( left_.data(EntryPtrRole).value<Data::EntryPtr>(),
-                                                right_.data(EntryPtrRole).value<Data::EntryPtr>()) < 0;
-  return reverseOrder ? !res : res;
+  const int cmp =  m_entryComparison->compare( left_.data(EntryPtrRole).value<Data::EntryPtr>(),
+                                              right_.data(EntryPtrRole).value<Data::EntryPtr>());
+  return cmp < 0;
 }
 
 void GroupSortModel::clearComparisons() {
-  delete m_entryComparison;
-  m_entryComparison = nullptr;
-  delete m_groupComparison;
-  m_groupComparison = nullptr;
+  m_entryComparison.reset();
+  m_groupComparison.reset();
 }
 
-Tellico::FieldComparison* GroupSortModel::getEntryComparison(const QModelIndex& index_, const QString& fieldName_) const {
-  FieldComparison* comp = nullptr;
+std::unique_ptr<Tellico::FieldComparison> GroupSortModel::getEntryComparison(const QModelIndex& index_, const QString& fieldName_) const {
   // depend on the index pointing to an entry from which we can get a collection
   Data::EntryPtr entry = index_.data(EntryPtrRole).value<Data::EntryPtr>();
   if(entry) {
     Data::CollPtr coll = entry->collection();
-    // by default, always sort by title
     if(coll) {
-      comp = FieldComparison::create(coll->fieldByName(fieldName_));
+      // by default, always sort by title
+      const auto fieldName = fieldName_.isEmpty() ? coll->titleField() : fieldName_;
+      return FieldComparison::create(coll->fieldByName(fieldName));
     }
   }
-  return comp;
-}
-
-// if 'group_' contains a type of field that merits a non-alphabetic
-// sort, return a pointer to the proper sort function.
-Tellico::StringComparison* GroupSortModel::getGroupComparison(Data::EntryGroup* group_) const {
-  StringComparison* comp = nullptr;
-  if(group_ && !group_->isEmpty()) {
-    // depend on the group NOT being empty which allows access to the first entry
-    Data::CollPtr coll = group_->first()->collection();
-    if(coll && coll->hasField(group_->fieldName())) {
-      comp = StringComparison::create(coll->fieldByName(group_->fieldName()));
-    }
-  }
-  return comp;
+  return nullptr;
 }

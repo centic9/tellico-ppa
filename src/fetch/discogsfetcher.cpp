@@ -22,14 +22,13 @@
  *                                                                         *
  ***************************************************************************/
 
-#include <config.h> // for TELLICO_VERSION
-
 #include "discogsfetcher.h"
+#include "ratelimiter.h"
 #include "../collections/musiccollection.h"
 #include "../images/imagefactory.h"
 #include "../utils/guiproxy.h"
-#include "../utils/mapvalue.h"
-#include "../core/filehandler.h"
+#include "../utils/objvalue.h"
+#include "../utils/tellico_utils.h"
 #include "../gui/combobox.h"
 #include "../tellico_debug.h"
 
@@ -47,14 +46,36 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QUrlQuery>
-#include <QThread>
+#include <QApplicationStatic>
+
+using namespace Qt::Literals::StringLiterals;
+
+using Tellico::Fetch::RateLimiter;
 
 namespace {
   static const int DISCOGS_MAX_RETURNS_TOTAL = 20;
   static const char* DISCOGS_API_URL = "https://api.discogs.com";
+
+  QList<RateLimiter::Tier> discogsTiers() {
+    using namespace std::chrono_literals;
+    // https://www.discogs.com/developers?#page:home,header:home-rate-limiting
+    return {{u"rate"_s, 25, 1min,
+              {u"x-discogs-ratelimit"_s,
+               u"x-discogs-ratelimit-remaining"_s,
+               QString(),
+               RateLimiter::ResetFormat::FixedDelay,
+               60s}}};
+  }
+
+  Q_APPLICATION_STATIC(RateLimiter,
+                       s_discogsRateLimiter,
+                       discogsTiers())
+
+  RateLimiter& discogsLimiter() {
+    return *s_discogsRateLimiter;
+  }
 }
 
-using namespace Tellico;
 using Tellico::Fetch::DiscogsFetcher;
 
 DiscogsFetcher::DiscogsFetcher(QObject* parent_)
@@ -66,8 +87,7 @@ DiscogsFetcher::DiscogsFetcher(QObject* parent_)
     , m_multiDiscTracks(true) {
 }
 
-DiscogsFetcher::~DiscogsFetcher() {
-}
+DiscogsFetcher::~DiscogsFetcher() = default;
 
 QString DiscogsFetcher::source() const {
   return m_name.isEmpty() ? defaultName() : m_name;
@@ -157,12 +177,18 @@ void DiscogsFetcher::continueSearch() {
 
 //  myDebug() << "url: " << u.url();
 
+  myLog() << "Reading" << u.toDisplayString();
   m_job = KIO::storedGet(u, KIO::NoReload, KIO::HideProgressInfo);
-  m_job->addMetaData(QLatin1String("SendUserAgent"), QLatin1String("true"));
-  m_job->addMetaData(QStringLiteral("UserAgent"),
-                     QStringLiteral("Tellico/%1").arg(QStringLiteral(TELLICO_VERSION)));
+  Tellico::addUserAgent(m_job);
   KJobWidgets::setWindow(m_job, GUI::Proxy::widget());
   connect(m_job.data(), &KJob::result, this, &DiscogsFetcher::slotComplete);
+  if(!discogsLimiter().addJob(m_job)) {
+    if(const auto msg = discogsLimiter().rateMessage(); !msg.isEmpty()) {
+      myLog() << msg;
+      message(msg, MessageHandler::Warning);
+    }
+    stop();
+  }
 }
 
 void DiscogsFetcher::stop() {
@@ -174,7 +200,7 @@ void DiscogsFetcher::stop() {
     m_job = nullptr;
   }
   m_started = false;
-  emit signalDone(this);
+  Q_EMIT signalDone(this);
 }
 
 Tellico::Data::EntryPtr DiscogsFetcher::fetchEntryHook(uint uid_) {
@@ -184,37 +210,49 @@ Tellico::Data::EntryPtr DiscogsFetcher::fetchEntryHook(uint uid_) {
     return Data::EntryPtr();
   }
 
-  QString id = entry->field(QStringLiteral("discogs-id"));
+  const QString id = entry->field(QStringLiteral("discogs-id"));
   if(!id.isEmpty()) {
     // quiet
     QUrl u(QString::fromLatin1(DISCOGS_API_URL));
     u.setPath(QStringLiteral("/releases/%1").arg(id));
-    QByteArray data = FileHandler::readDataFile(u, true);
+    QUrlQuery q;
+    q.addQueryItem(QStringLiteral("token"), m_apiKey);
+    u.setQuery(q);
+    auto job = KIO::storedGet(u, KIO::NoReload, KIO::HideProgressInfo);
+    Tellico::addUserAgent(job);
+    KJobWidgets::setWindow(job, GUI::Proxy::widget());
+    const bool success = discogsLimiter().execJob(job);
+    if(success) {
+      const QByteArray data = job->data();
 
 #if 0
-    myWarning() << "Remove data debug from discogsfetcher.cpp";
-    QFile f(QString::fromLatin1("/tmp/test-discogs-data.json"));
-    if(f.open(QIODevice::WriteOnly)) {
-      QTextStream t(&f);
-      t << data;
-    }
-    f.close();
+      myWarning() << "Remove data debug from discogsfetcher.cpp";
+      QFile f(QString::fromLatin1("/tmp/test-discogs-data.json"));
+      if(f.open(QIODevice::WriteOnly)) {
+        QTextStream t(&f);
+        t << data;
+      }
+      f.close();
 #endif
 
-    QJsonParseError error;
-    QJsonDocument doc = QJsonDocument::fromJson(data, &error);
-    const QVariantMap resultMap = doc.object().toVariantMap();
-    if(resultMap.contains(QStringLiteral("message")) && mapValue(resultMap, "id").isEmpty()) {
-      const auto& msg = mapValue(resultMap, "message");
-      message(msg, MessageHandler::Error);
-      myLog() << "DiscogsFetcher -" << msg;
-      if(msg.startsWith(QLatin1String("You are making requests too quickly"))) {
-        QThread::msleep(2000);
+      QJsonParseError error;
+      QJsonDocument doc = QJsonDocument::fromJson(data, &error);
+      const auto obj = doc.object();
+      if(obj.contains(QLatin1StringView("message")) && objValue(obj, "id").isEmpty()) {
+        const auto msg = objValue(obj, "message");
+        message(msg, MessageHandler::Error);
+        myLog() << "DiscogsFetcher -" << msg;
+      } else if(error.error == QJsonParseError::NoError) {
+        populateEntry(entry, obj, true);
+      } else {
+        myDebug() << "Bad JSON results";
       }
-    } else if(error.error == QJsonParseError::NoError) {
-      populateEntry(entry, resultMap, true);
     } else {
-      myDebug() << "Bad JSON results";
+      job->kill();
+      if(const auto msg = discogsLimiter().rateMessage(); !msg.isEmpty()) {
+        myLog() << msg;
+        message(msg, MessageHandler::Warning);
+      }
     }
   }
 
@@ -273,30 +311,19 @@ Tellico::Fetch::FetchRequest DiscogsFetcher::updateRequest(Data::EntryPtr entry_
 
 void DiscogsFetcher::slotComplete(KJob*) {
   if(m_job->error()) {
+    myDebug() << m_job->errorString();
     m_job->uiDelegate()->showErrorMessage();
     stop();
     return;
   }
 
-  QByteArray data = m_job->data();
+  const QByteArray data = m_job->data();
   if(data.isEmpty()) {
     myDebug() << "no data";
     stop();
     return;
   }
 
-#if 0 // checking remaining discogs rate limit allocation
-  const QStringList allHeaders = m_job->queryMetaData(QStringLiteral("HTTP-Headers")).split(QLatin1Char('\n'));
-  foreach(const QString& header, allHeaders) {
-    if(header.startsWith(QStringLiteral("x-discogs-ratelimit-remaining"))) {
-      const int index = header.indexOf(QLatin1Char(':'));
-      if(index > 0) {
-        myDebug() << "DiscogsFetcher: rate limit remaining:" << header.mid(index + 1);
-      }
-      break;
-    }
-  }
-#endif
   // see bug 319662. If fetcher is cancelled, job is killed
   // if the pointer is retained, it gets double-deleted
   m_job = nullptr;
@@ -348,22 +375,22 @@ void DiscogsFetcher::slotComplete(KJob*) {
   }
 
   QJsonDocument doc = QJsonDocument::fromJson(data);
-//  const QVariantMap resultMap = doc.object().toVariantMap().value(QStringLiteral("feed")).toMap();
-  const QVariantMap resultMap = doc.object().toVariantMap();
+  const auto obj = doc.object();
 
-  if(mapValue(resultMap, "message").startsWith(QLatin1String("Invalid consumer token"))) {
+  if(objValue(obj, "message").startsWith(QLatin1StringView("Invalid consumer token"))) {
     message(i18n("The Discogs.com server reports a token error."),
             MessageHandler::Error);
     stop();
     return;
   }
 
-  const int totalPages = mapValue(resultMap, "pagination", "pages").toInt();
+  const int totalPages = obj[QLatin1StringView("pagination")][QLatin1StringView("pages")].toDouble();
   m_hasMoreResults = m_page < totalPages;
   ++m_page;
 
   int count = 0;
-  foreach(const QVariant& result, resultMap.value(QLatin1String("results")).toList()) {
+  const auto resultArray = obj[QLatin1StringView("results")].toArray();
+  for(const auto& result : resultArray) {
     if(count >= m_limit) {
       break;
     }
@@ -371,38 +398,40 @@ void DiscogsFetcher::slotComplete(KJob*) {
   //  myDebug() << "found result:" << result;
 
     Data::EntryPtr entry(new Data::Entry(coll));
-    populateEntry(entry, result.toMap(), false);
+    populateEntry(entry, result.toObject(), false);
 
     FetchResult* r = new FetchResult(this, entry);
     m_entries.insert(r->uid, entry);
-    emit signalResultFound(r);
+    Q_EMIT signalResultFound(r);
     ++count;
   }
 
   stop();
 }
 
-void DiscogsFetcher::populateEntry(Data::EntryPtr entry_, const QVariantMap& resultMap_, bool fullData_) {
-  entry_->setField(QStringLiteral("discogs-id"), mapValue(resultMap_, "id"));
-  entry_->setField(QStringLiteral("title"), mapValue(resultMap_, "title"));
-  const QString year = mapValue(resultMap_, "year");
+void DiscogsFetcher::populateEntry(Data::EntryPtr entry_, const QJsonObject& obj_, bool fullData_) {
+  entry_->setField(QStringLiteral("discogs-id"), objValue(obj_, "id"));
+  entry_->setField(QStringLiteral("title"), objValue(obj_, "title"));
+  const QString year = objValue(obj_, "year");
   if(year != QLatin1String("0")) {
     entry_->setField(QStringLiteral("year"), year);
   }
-  entry_->setField(QStringLiteral("genre"),  mapValue(resultMap_, "genres"));
+  entry_->setField(QStringLiteral("genre"), objValue(obj_, "genres"));
 
   QStringList artists;
-  foreach(const QVariant& artist, resultMap_.value(QLatin1String("artists")).toList()) {
-    artists << mapValue(artist.toMap(), "name");
+  const auto artistArray = obj_[QLatin1StringView("artists")].toArray();
+  for(const auto& artistItem : artistArray) {
+    artists << objValue(artistItem.toObject(), "name");
   }
   artists.removeDuplicates(); // sometimes the same value is repeated
   entry_->setField(QStringLiteral("artist"), artists.join(FieldFormat::delimiterString()));
 
   QStringList labels, catnos;
-  foreach(const QVariant& label, resultMap_.value(QLatin1String("labels")).toList()) {
-    const QVariantMap labelMap = label.toMap();
-    labels << mapValue(labelMap, "name");
-    catnos << mapValue(labelMap, "catno");
+  const auto labelArray = obj_[QLatin1StringView("labels")].toArray();
+  for(const auto& labelItem : labelArray) {
+    const auto labelObj = labelItem.toObject();
+    labels << objValue(labelObj, "name");
+    catnos << objValue(labelObj, "catno");
   }
   entry_->setField(QStringLiteral("label"), labels.join(FieldFormat::delimiterString()));
   if(entry_->collection()->hasField(QStringLiteral("catno"))) {
@@ -413,23 +442,22 @@ void DiscogsFetcher::populateEntry(Data::EntryPtr entry_, const QVariantMap& res
     /* cover value is not always in the full data, so go ahead and set it now */
     QString coverUrl;
     if(m_imageSize == SmallImage) {
-      coverUrl = mapValue(resultMap_, "thumb");
+      coverUrl = objValue(obj_, "thumb");
     } else { // no medium, only other size is large
-      const auto imageList = resultMap_.value(QStringLiteral("images")).toList();
+      const auto imageArray = obj_[QLatin1StringView("images")].toArray();
       // find either the "primary" one or just the first in the list
-      for(const auto& imageItem : imageList) {
-        const auto map = imageItem.toMap();
-        if(mapValue(map, "type") == QLatin1String("primary")) {
-          coverUrl = mapValue(map, "resource_url");
+      for(const auto& imgItem : imageArray) {
+        const auto imgObj = imgItem.toObject();
+        if(objValue(imgObj, "type") == QLatin1String("primary")) {
+          coverUrl = objValue(imgObj, "resource_url");
           break;
         }
       }
-      if(coverUrl.isEmpty() && !imageList.isEmpty()) {
-        const auto map = imageList.at(0).toMap();
-        coverUrl = mapValue(map, "resource_url");
+      if(coverUrl.isEmpty() && !imageArray.isEmpty()) {
+        coverUrl = objValue(imageArray.at(0).toObject(), "resource_url");
       }
       if(coverUrl.isEmpty()) {
-        coverUrl = mapValue(resultMap_, "cover_image");
+        coverUrl = objValue(obj_, "cover_image");
       }
     }
     if(!coverUrl.isEmpty()) {
@@ -445,8 +473,9 @@ void DiscogsFetcher::populateEntry(Data::EntryPtr entry_, const QVariantMap& res
   // check the formats, it could have multiple
   // if there is a CD, prefer that in the track list
   bool hasCD = false;
-  foreach(const QVariant& format, resultMap_.value(QLatin1String("formats")).toList()) {
-    const QString formatName = mapValue(format.toMap(), "name");
+  const auto formatArray = obj_[QLatin1StringView("formats")].toArray();
+  for(const auto& format : formatArray) {
+    const QString formatName = objValue(format.toObject(), "name");
     if(formatName == QLatin1String("CD")) {
       entry_->setField(QStringLiteral("medium"), i18n("Compact Disc"));
       hasCD = true;
@@ -463,35 +492,38 @@ void DiscogsFetcher::populateEntry(Data::EntryPtr entry_, const QVariantMap& res
   static const QRegularExpression discSplit(QStringLiteral("[-. ]"));
   static const QRegularExpression nonDigits(QStringLiteral("[\\D]"));
   QList<QStringList> discs; // list of tracks per disc
-  foreach(const QVariant& track, resultMap_.value(QLatin1String("tracklist")).toList()) {
-    const QVariantMap trackMap = track.toMap();
-    if(mapValue(trackMap, "type_") != QLatin1String("track")) {
+  const auto trackArray = obj_[QLatin1StringView("tracklist")].toArray();
+  for(const auto& track : trackArray) {
+    const auto trackObj = track.toObject();
+    if(objValue(trackObj, "type_") != QLatin1String("track")) {
       continue;
     }
 
     // Releases might include a CD and a DVD, for example
     // prefer only the tracks on the CD. Allow positions of just numbers
-    if(hasCD && !(mapValue(trackMap, "position").at(0).isNumber() ||
-                  mapValue(trackMap, "position").startsWith(QLatin1String("CD")))) {
+    const QString trackNum = objValue(trackObj, "position");
+    if(hasCD && !(trackNum.isEmpty() ||
+                  trackNum.at(0).isNumber() ||
+                  trackNum.startsWith(QLatin1StringView("CD")))) {
       continue;
     }
 
     QStringList trackInfo;
-    trackInfo << mapValue(trackMap, "title");
-    if(trackMap.contains(QStringLiteral("artists"))) {
-      QStringList artists;
-      foreach(const QVariant& artist, trackMap.value(QLatin1String("artists")).toList()) {
-        artists << mapValue(artist.toMap(), "name");
-      }
-      trackInfo << artists.join(FieldFormat::delimiterString());
-    } else {
-      trackInfo << entry_->field(QStringLiteral("artist"));
+    trackInfo << objValue(trackObj, "title");
+    QStringList artists;
+    const auto artistArray = trackObj[QLatin1StringView("artists")].toArray();
+    for(const auto& artist : artistArray) {
+      artists << objValue(artist.toObject(), "name");
     }
-    trackInfo << mapValue(trackMap, "duration");
+    if(artists.isEmpty()) {
+      trackInfo << entry_->field(QStringLiteral("artist"));
+    } else {
+      trackInfo << artists.join(FieldFormat::delimiterString());
+    }
+    trackInfo << objValue(trackObj, "duration");
 
     // determine whether the track is in a multi-disc album
     int disc = 1;
-    const QString trackNum = mapValue(trackMap, "position");
     if(trackNum.contains(discSplit)) {
       disc = trackNum.section(discSplit, 0, 0).remove(nonDigits).toInt();
       if(disc == 0) disc = 1;
@@ -535,18 +567,19 @@ void DiscogsFetcher::populateEntry(Data::EntryPtr entry_, const QVariantMap& res
   }
 
   if(entry_->collection()->hasField(QStringLiteral("discogs"))) {
-    entry_->setField(QStringLiteral("discogs"), mapValue(resultMap_, "uri"));
+    entry_->setField(QStringLiteral("discogs"), objValue(obj_, "uri"));
   }
 
   if(entry_->collection()->hasField(QStringLiteral("nationality"))) {
-    entry_->setField(QStringLiteral("nationality"), mapValue(resultMap_, "country"));
+    entry_->setField(QStringLiteral("nationality"), objValue(obj_, "country"));
   }
 
   if(entry_->collection()->hasField(QStringLiteral("barcode"))) {
-    foreach(const QVariant& identifier, resultMap_.value(QLatin1String("identifiers")).toList()) {
-      const QVariantMap idMap = identifier.toMap();
-      if(mapValue(idMap, "type") == QLatin1String("Barcode")) {
-        entry_->setField(QStringLiteral("barcode"), mapValue(idMap, "value"));
+    const auto idArray = obj_[QLatin1StringView("identifiers")].toArray();
+    for(const auto& identifier : idArray) {
+      const auto idObj = identifier.toObject();
+      if(objValue(idObj, "type") == QLatin1String("Barcode")) {
+        entry_->setField(QStringLiteral("barcode"), objValue(idObj, "value"));
         break;
       }
     }
@@ -554,16 +587,17 @@ void DiscogsFetcher::populateEntry(Data::EntryPtr entry_, const QVariantMap& res
 
   if(entry_->collection()->hasField(QStringLiteral("producer"))) {
     QStringList producers;
-    foreach(const QVariant& extraArtist, resultMap_.value(QLatin1String("extraartists")).toList()) {
-      const QVariantMap extraArtistMap = extraArtist.toMap();
-      if(mapValue(extraArtistMap, "role").contains(QStringLiteral("Producer"))) {
-        producers << mapValue(extraArtistMap, "name");
+    const auto extraArray = obj_[QLatin1StringView("extraartists")].toArray();
+    for(const auto& extraArtist : extraArray) {
+      const auto extraObj = extraArtist.toObject();
+      if(objValue(extraObj, "role").contains(QLatin1StringView("Producer"))) {
+        producers << objValue(extraObj, "name");
       }
     }
     entry_->setField(QStringLiteral("producer"), producers.join(FieldFormat::delimiterString()));
   }
 
-  entry_->setField(QStringLiteral("comments"), mapValue(resultMap_, "notes"));
+  entry_->setField(QStringLiteral("comments"), objValue(obj_, "notes"));
 }
 
 Tellico::Fetch::ConfigWidget* DiscogsFetcher::configWidget(QWidget* parent_) const {
@@ -575,7 +609,7 @@ QString DiscogsFetcher::defaultName() {
 }
 
 QString DiscogsFetcher::defaultIcon() {
-  return favIcon("http://www.discogs.com");
+  return QStringLiteral(":/icons/discogs");
 }
 
 Tellico::StringHash DiscogsFetcher::allOptionalFields() {

@@ -49,7 +49,6 @@
 #include "filmasterfetcher.h"
 #include "hathitrustfetcher.h"
 #include "vndbfetcher.h"
-#include "dvdfrfetcher.h"
 #include "doubanfetcher.h"
 #include "bibliosharefetcher.h"
 #include "moviemeterfetcher.h"
@@ -81,6 +80,11 @@
 #include "opdsfetcher.h"
 #include "adsfetcher.h"
 #include "vgcollectfetcher.h"
+#include "isfdbfetcher.h"
+#include "metronfetcher.h"
+#include "doifetcher.h"
+#include "goodreadsfetcher.h"
+#include "hardcoverfetcher.h"
 
 /**
  * Ideally, I'd like these initializations to be in each cpp file for each collection type
@@ -111,7 +115,6 @@ Tellico::Fetch::FetcherInitializer::FetcherInitializer() {
   RegisterFetcher<Fetch::HathiTrustFetcher> registerHathiTrust(HathiTrust);
   RegisterFetcher<Fetch::VNDBFetcher> registerVNDB(VNDB);
   RegisterFetcher<Fetch::MovieMeterFetcher> registerMovieMeter(MovieMeter);
-  RegisterFetcher<Fetch::DVDFrFetcher> registerDVDFr(DVDFr);
   RegisterFetcher<Fetch::DoubanFetcher> registerDouban(Douban);
   RegisterFetcher<Fetch::BiblioShareFetcher> registerBiblioShare(BiblioShare);
   RegisterFetcher<Fetch::SpringerFetcher> registerSpringer(Springer);
@@ -140,11 +143,16 @@ Tellico::Fetch::FetcherInitializer::FetcherInitializer() {
   RegisterFetcher<Fetch::OPDSFetcher> registerOPDS(OPDS);
   RegisterFetcher<Fetch::ADSFetcher> registerADS(ADS);
   RegisterFetcher<Fetch::VGCollectFetcher> registerVGCollect(VGCollect);
+  RegisterFetcher<Fetch::ISFDBFetcher> registerISFDB(ISFDB);
+  RegisterFetcher<Fetch::MetronFetcher> registerMetron(Metron);
+  RegisterFetcher<Fetch::GoodreadsFetcher> registerGoodreads(Goodreads);
+  RegisterFetcher<Fetch::HardcoverFetcher> registerHardcover(Hardcover);
 
 // these data sources depend on being able to import bibtex
 #ifdef ENABLE_BTPARSE
   RegisterFetcher<Fetch::MRLookupFetcher> registerMRLookup(MRLookup);
   RegisterFetcher<Fetch::GoogleScholarFetcher> registerGoogle(GoogleScholar);
   RegisterFetcher<Fetch::BibsonomyFetcher> registerBibsonomy(Bibsonomy);
+  RegisterFetcher<Fetch::DOIFetcher> registerDOI(DOIorg);
 #endif
 }

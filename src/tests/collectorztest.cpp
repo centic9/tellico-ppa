@@ -39,6 +39,8 @@
 
 #include <QTest>
 #include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QLoggingCategory>
 
 QTEST_GUILESS_MAIN( CollectorzTest )
 
@@ -51,11 +53,31 @@ void CollectorzTest::initTestCase() {
   Tellico::RegisterCollection<Tellico::Data::VideoCollection> registerVideo(Tellico::Data::Collection::Video, "video");
   Tellico::RegisterCollection<Tellico::Data::MusicCollection> registerMusic(Tellico::Data::Collection::Album, "album");
   Tellico::ImageFactory::init();
+  QLoggingCategory::setFilterRules(QStringLiteral("tellico.debug = true\ntellico.info = false"));
 }
 
 void CollectorzTest::testBooks() {
-  QUrl url = QUrl::fromLocalFile(QFINDTESTDATA("data/collectorz_books.xml"));
-  Tellico::Import::CollectorzImporter importer(url);
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  QFile xmlFile(dir.filePath(QStringLiteral("collectorz_books.xml")));
+  QFile::copy(QFINDTESTDATA("data/collectorz_books.xml"),
+              xmlFile.fileName());
+  QVERIFY(QDir().mkpath(dir.filePath(QStringLiteral("collectorz"))));
+  const auto imgPath = dir.filePath(QStringLiteral("collectorz/image.png"));
+  QFile::copy(QFINDTESTDATA("data/collectorz/image.png"), imgPath);
+
+  QVERIFY(xmlFile.open(QIODevice::ReadOnly));
+  // have to inject an absolute image path into the imported file
+  QString text = QString::fromUtf8(xmlFile.readAll());
+  xmlFile.close();
+
+  text.replace(QStringLiteral("Generic Images\\Generic_Book.png"), imgPath);
+  QVERIFY(xmlFile.open(QIODevice::WriteOnly | QIODevice::Truncate));
+  QCOMPARE(xmlFile.write(text.toUtf8()), text.size());
+  xmlFile.close();
+
+  // use the adjusted text with the xml file as base
+  Tellico::Import::CollectorzImporter importer(QUrl::fromLocalFile(xmlFile.fileName()));
   QVERIFY(importer.canImport(Tellico::Data::Collection::Book));
   Tellico::Data::CollPtr coll = importer.collection();
 
@@ -81,6 +103,14 @@ void CollectorzTest::testBooks() {
   QVERIFY(!entry->field("cover").isEmpty());
   QVERIFY(!entry->field("cover").contains(QLatin1Char('/')));
   QVERIFY(!entry->field("cover").contains(QLatin1Char('\\')));
+
+  // check an absolute image path
+  entry = coll->entryById(354);
+  QVERIFY(entry);
+  QCOMPARE(entry->field("title"), QStringLiteral("All the Way to the Gallows"));
+  QVERIFY(!entry->field("cover").isEmpty());
+  QVERIFY(!entry->field("cover").contains(QLatin1Char('/')));
+  QVERIFY(!entry->field("cover").contains(QLatin1Char('\\')));
 }
 
 void CollectorzTest::testMovies() {
@@ -103,7 +133,7 @@ void CollectorzTest::testMovies() {
   QCOMPARE(entry->field("director"), QStringLiteral("Edgar Wright"));
   QCOMPARE(entry->field("producer"), QStringLiteral("Tim Bevan; Eric Fellner"));
   QCOMPARE(entry->field("writer"), QStringLiteral("Edgar Wright; Simon Pegg"));
-  QStringList cast = Tellico::FieldFormat::splitTable(entry->field("cast"));
+  QStringList cast = Tellico::FieldFormat::splitTable(entry->field(QStringLiteral("cast")));
   QCOMPARE(cast.count(), 10);
   QStringList cast0 = QStringList() << QStringLiteral("Kate Ashfield") << QStringLiteral("Liz");
   QCOMPARE(cast.at(0), cast0.join(Tellico::FieldFormat::columnDelimiterString()));
@@ -144,7 +174,7 @@ void CollectorzTest::testMusic() {
   QCOMPARE(entry->field("genre"), QStringLiteral("Rock"));
   QCOMPARE(entry->field("medium"), QStringLiteral("Compact Disc"));
   QCOMPARE(entry->field("label"), QStringLiteral("Elektra"));
-  QStringList tracks = Tellico::FieldFormat::splitTable(entry->field("track"));
+  QStringList tracks = Tellico::FieldFormat::splitTable(entry->field(QStringLiteral("track")));
   QCOMPARE(tracks.count(), 14);
   QStringList track1 = QStringList() << QStringLiteral("Werewolves Of London") << QStringLiteral("Warren Zevon") << QStringLiteral("03:28");
   QCOMPARE(tracks.at(0), track1.join(Tellico::FieldFormat::columnDelimiterString()));

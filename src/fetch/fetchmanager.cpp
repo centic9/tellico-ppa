@@ -68,6 +68,11 @@ Manager::Manager() : QObject(), m_currentFetcherIndex(-1), m_messager(new Manage
   m_keyMap.insert(ArxivID,    i18n("arXiv ID"));
   m_keyMap.insert(PubmedID,   i18n("PubMed ID"));
   m_keyMap.insert(LCCN,       i18n("LCCN"));
+  m_keyMap.insert(User1,      QStringLiteral("User1"));
+  m_keyMap.insert(User2,      QStringLiteral("User2"));
+  m_keyMap.insert(User3,      QStringLiteral("User3"));
+  m_keyMap.insert(User4,      QStringLiteral("User4"));
+  m_keyMap.insert(User5,      QStringLiteral("User5"));
   m_keyMap.insert(Raw,        i18n("Raw Query"));
 //  m_keyMap.insert(FetchLast,  QString());
 }
@@ -150,12 +155,12 @@ Tellico::Fetch::KeyMap Manager::keyMap(const QString& source_) {
     }
   }
   if(!foundFetcher) {
-    myWarning() << "no fetcher found!";
-    return KeyMap();
+    myWarning() << "no fetcher found matching" << source_;
+    return {};
   }
 
   KeyMap map;
-  for(KeyMap::ConstIterator it = m_keyMap.constBegin(); it != m_keyMap.constEnd(); ++it) {
+  for(auto it = m_keyMap.constBegin(); it != m_keyMap.constEnd(); ++it) {
     if(foundFetcher->canSearch(it.key())) {
       map.insert(it.key(), it.value());
     }
@@ -165,7 +170,7 @@ Tellico::Fetch::KeyMap Manager::keyMap(const QString& source_) {
 
 void Manager::startSearch(const QString& source_, Tellico::Fetch::FetchKey key_, const QString& value_, Tellico::Data::Collection::Type collType_) {
   if(value_.isEmpty()) {
-    emit signalDone();
+    Q_EMIT signalDone();
     return;
   }
 
@@ -193,7 +198,7 @@ void Manager::startSearch(const QString& source_, Tellico::Fetch::FetchKey key_,
 void Manager::continueSearch() {
   if(m_currentFetcherIndex < 0 || m_currentFetcherIndex >= static_cast<int>(m_fetchers.count())) {
     myDebug() << "can't continue!";
-    emit signalDone();
+    Q_EMIT signalDone();
     return;
   }
   Fetcher::Ptr fetcher = m_fetchers[m_currentFetcherIndex];
@@ -206,7 +211,7 @@ void Manager::continueSearch() {
     myLog() << "Continuing search - source:" << fetcher->source();
     fetcher->continueSearch();
   } else {
-    emit signalDone();
+    Q_EMIT signalDone();
   }
 }
 
@@ -244,7 +249,7 @@ void Manager::slotFetcherDone(Tellico::Fetch::Fetcher* fetcher_) {
   fetcher_->saveConfig();
   --m_count;
   if(m_count <= 0) {
-    emit signalDone();
+    Q_EMIT signalDone();
   }
 }
 
@@ -286,7 +291,7 @@ Tellico::Fetch::Fetcher::Ptr Manager::createFetcher(KSharedConfigPtr config_, co
   // now, it's available as a builtin data source, so prefer the new version
   // so check for fetcher version and switch to the newer if version is missing or lower
   if(fetchType == Fetch::ExecExternal &&
-     config.readPathEntry("ExecPath", QString()).endsWith(QStringLiteral("bedetheque.py"))) {
+     config.readPathEntry("ExecPath", QString()).endsWith(QLatin1StringView("bedetheque.py"))) {
     KConfigGroup generalConfig(config_, QStringLiteral("General Options"));
     if(generalConfig.readEntry("FetchVersion", 0) < 2) {
       fetchType = Fetch::Bedetheque;
@@ -313,7 +318,6 @@ Tellico::Fetch::Fetcher::Ptr Manager::createFetcher(KSharedConfigPtr config_, co
 Tellico::Fetch::FetcherVec Manager::defaultFetchers() {
   FetcherVec vec;
 // books
-  FETCHER_ADD(ISBNdb);
   FETCHER_ADD(OpenLibrary);
   FETCHER_ADD(GoogleBook);
   if(functionRegistry.contains(SRU)) {
@@ -324,10 +328,13 @@ Tellico::Fetch::FetcherVec Manager::defaultFetchers() {
   FETCHER_ADD(ComicVine);
 // bibliographic
   FETCHER_ADD(Arxiv);
-  FETCHER_ADD(GoogleScholar);
   FETCHER_ADD(BiblioShare);
   FETCHER_ADD(DBLP);
   FETCHER_ADD(HathiTrust);
+#ifdef ENABLE_BTPARSE
+  FETCHER_ADD(GoogleScholar);
+  FETCHER_ADD(DOIorg);
+#endif
 // music
   FETCHER_ADD(MusicBrainz);
   FETCHER_ADD(Itunes);
@@ -346,6 +353,8 @@ Tellico::Fetch::FetcherVec Manager::defaultFetchers() {
 // coins and stamps
   FETCHER_ADD(Colnect);
   FETCHER_ADD(Numista);
+// general
+  FETCHER_ADD(UPCItemDb);
   QStringList langs = QLocale().uiLanguages();
   if(!langs.isEmpty() && langs.first().contains(QLatin1Char('-'))) {
     // I'm not sure QT always include two-letter locale codes
@@ -387,7 +396,7 @@ Tellico::Fetch::FetcherVec Manager::createUpdateFetchers(int collType_) {
   }
 
   FetcherVec vec;
-  KConfigGroup config(KSharedConfig::openConfig(), QLatin1String("Data Sources"));
+  KConfigGroup config(KSharedConfig::openConfig(), QStringLiteral("Data Sources"));
   int nSources = config.readEntry("Sources Count", 0);
   for(int i = 0; i < nSources; ++i) {
     QString group = QStringLiteral("Data Source %1").arg(i);
@@ -426,7 +435,7 @@ Tellico::Fetch::Fetcher::Ptr Manager::createUpdateFetcher(int collType_, const Q
 }
 
 void Manager::updateStatus(const QString& message_) {
-  emit signalStatus(message_);
+  Q_EMIT signalStatus(message_);
 }
 
 Tellico::Fetch::NameTypeHash Manager::nameTypeHash() {
@@ -473,7 +482,10 @@ Tellico::Fetch::ConfigWidget* Manager::configWidget(QWidget* parent_, Tellico::F
       // back to the config so the configWidget can read it. But if the spec file
       // is not readable, that doesn't work. So work around it with a copy to a temp file
       QTemporaryFile tmpFile;
-      tmpFile.open();
+      if(!tmpFile.open()) {
+        myWarning() << "Failed to open temporary file";
+        return nullptr;
+      }
       QUrl from = QUrl::fromLocalFile(m_scriptMap[name_]);
       QUrl to = QUrl::fromLocalFile(tmpFile.fileName());
       // have to overwrite since QTemporaryFile already created it
@@ -500,7 +512,7 @@ QString Manager::typeName(Tellico::Fetch::Type type_) {
   if(self()->functionRegistry.contains(type_)) {
     return self()->functionRegistry.value(type_).name();
   }
-  myWarning() << "none found for" << type_;
+  myWarning() << "No type name found for fetcher type:" << type_;
   return QString();
 }
 
@@ -513,7 +525,7 @@ QPixmap Manager::fetcherIcon(Tellico::Fetch::Fetcher* fetcher_, int group_, int 
     return QPixmap();
   }
   if(!fetcher_->icon().isEmpty()) {
-    return LOAD_ICON(fetcher_->icon(), group_, size_);
+    return fetcherIconFromName(fetcher_->icon(), group_, size_);
   }
   if(fetcher_->type() == Fetch::Z3950) {
 #ifdef HAVE_YAZ
@@ -521,28 +533,27 @@ QPixmap Manager::fetcherIcon(Tellico::Fetch::Fetcher* fetcher_, int group_, int 
     QUrl u;
     u.setScheme(QStringLiteral("http"));
     u.setHost(f->host());
-    QString icon = Fetcher::favIcon(u);
+    QString icon = f->host().isEmpty() ? QString() : Fetcher::favIcon(u);
     if(!icon.isEmpty()) {
       return LOAD_ICON(icon, group_, size_);
     }
 #endif
-  } else
-  if(fetcher_->type() == Fetch::ExecExternal) {
+  } else if(fetcher_->type() == Fetch::ExecExternal) {
     const Fetch::ExecExternalFetcher* f = static_cast<const Fetch::ExecExternalFetcher*>(fetcher_);
     const QString p = f->execPath();
     QUrl u, iconUrl;
-    if(p.contains(QStringLiteral("allocine"))) {
+    if(p.contains(QLatin1StringView("allocine"))) {
       u = QUrl(QStringLiteral("https://www.allocine.fr"));
       iconUrl = QUrl(QStringLiteral("https://assets.allocine.fr/favicon/allocine.ico"));
-    } else if(p.contains(QStringLiteral("ministerio_de_cultura"))) {
+    } else if(p.contains(QLatin1StringView("ministerio_de_cultura"))) {
       u = QUrl(QStringLiteral("http://www.mcu.es"));
-    } else if(p.contains(QStringLiteral("dark_horse_comics"))) {
+    } else if(p.contains(QLatin1StringView("dark_horse_comics"))) {
       u = QUrl(QStringLiteral("http://www.darkhorse.com"));
-    } else if(p.contains(QStringLiteral("boardgamegeek"))) {
+    } else if(p.contains(QLatin1StringView("boardgamegeek"))) {
       u = QUrl(QStringLiteral("http://www.boardgamegeek.com"));
-    } else if(p.contains(QStringLiteral("supercat"))) {
+    } else if(p.contains(QLatin1StringView("supercat"))) {
       u = QUrl(QStringLiteral("https://evergreen-ils.org"));
-    } else if(f->source().contains(QStringLiteral("amarok"), Qt::CaseInsensitive)) {
+    } else if(f->source().contains(QLatin1StringView("amarok"), Qt::CaseInsensitive)) {
       return LOAD_ICON(QStringLiteral("amarok"), group_, size_);
     }
     if(!u.isEmpty() && u.isValid()) {
@@ -562,9 +573,21 @@ QPixmap Manager::fetcherIcon(Tellico::Fetch::Type type_, int group_, int size_) 
   if(self()->functionRegistry.contains(type_)) {
     name = self()->functionRegistry.value(type_).icon();
   } else {
-    myWarning() << "no pixmap defined for type =" << type_;
+    myWarning() << "No pixmap defined for fetcher type =" << type_;
   }
+  return fetcherIconFromName(name, group_, size_);
+}
 
+Tellico::StringHash Manager::optionalFields(Tellico::Fetch::Type type_) {
+  if(self()->functionRegistry.contains(type_)) {
+    return self()->functionRegistry.value(type_).optionalFields();
+  }
+  myLog() << "No optional fields found for fetcher type:" << type_;
+  return StringHash();
+}
+
+QPixmap Manager::fetcherIconFromName(const QString& name_, int group_, int size_) {
+  QString name = name_;
   QStringList overlays;
   if(name.isEmpty()) {
     // use default tellico application icon
@@ -572,11 +595,14 @@ QPixmap Manager::fetcherIcon(Tellico::Fetch::Type type_, int group_, int size_) 
     overlays += QStringLiteral("information");
   }
 
-  QPixmap pix = KIconLoader::global()->loadIcon(name, static_cast<KIconLoader::Group>(group_),
-                                                size_, KIconLoader::DefaultState,
-                                                overlays, nullptr, true);
+  QPixmap pix;
+  if(!name_.startsWith(QLatin1StringView(":/"))) {
+    pix = KIconLoader::global()->loadIcon(name, static_cast<KIconLoader::Group>(group_),
+                                          size_, KIconLoader::DefaultState,
+                                          overlays, nullptr, true);
+  }
   if(pix.isNull()) {
-    QIcon icon = QIcon::fromTheme(name);
+    const auto icon = QIcon::fromTheme(name);
     const int groupSize = KIconLoader::global()->currentSize(static_cast<KIconLoader::Group>(group_));
     size_ = size_ == 0 ? groupSize : size_;
     pix = icon.pixmap(size_, size_);
@@ -585,13 +611,6 @@ QPixmap Manager::fetcherIcon(Tellico::Fetch::Type type_, int group_, int size_) 
     pix = KIconLoader::global()->loadIcon(name, KIconLoader::Toolbar);
   }
   return pix;
-}
-
-Tellico::StringHash Manager::optionalFields(Fetch::Type type_) {
-  if(self()->functionRegistry.contains(type_)) {
-    return self()->functionRegistry.value(type_).optionalFields();
-  }
-  return StringHash();
 }
 
 bool Manager::bundledScriptHasExecPath(const QString& specFile_, KConfigGroup& config_) {

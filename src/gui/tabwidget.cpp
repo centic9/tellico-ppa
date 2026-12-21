@@ -24,19 +24,28 @@
 
 #include "tabwidget.h"
 
+#include <KStandardAction>
+
 #include <QTabBar>
 
 using Tellico::GUI::TabWidget;
 
 TabWidget::TabWidget(QWidget* parent_)
     : QTabWidget(parent_) {
+  auto action = KStandardAction::next(this, &TabWidget::slotNextTab, this);
+  action->setShortcuts(KStandardShortcut::tabNext());
+  addAction(action);
+
+  action = KStandardAction::prior(this, &TabWidget::slotPrevTab, this);
+  action->setShortcuts(KStandardShortcut::tabPrev());
+  addAction(action);
 }
 
 void TabWidget::setFocusToFirstChild() {
-  QWidget* page = currentWidget();
+  auto page = currentWidget();
   Q_ASSERT(page);
-  QList<QWidget*> list = page->findChildren<QWidget*>();
-  foreach(QWidget* w, list) {
+  const auto widgetList = page->findChildren<QWidget*>();
+  for(const auto w: widgetList) {
     if(!w->isHidden() && w->focusPolicy() != Qt::NoFocus) {
       w->setFocus();
       break;
@@ -44,8 +53,12 @@ void TabWidget::setFocusToFirstChild() {
   }
 }
 
-void TabWidget::setTabBarHidden(bool hide_) {
-  QTabBar* tabBar = findChild<QTabBar *>();
-  Q_ASSERT(tabBar);
-  tabBar->setHidden(hide_);
+void TabWidget::slotNextTab() {
+  const auto next = currentIndex() + 1;
+  setCurrentIndex(next >= count() ? 0 : next);
+}
+
+void TabWidget::slotPrevTab() {
+  const auto prev = currentIndex() - 1;
+  setCurrentIndex(prev < 0 ? count() - 1 : prev);
 }

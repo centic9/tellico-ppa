@@ -38,13 +38,8 @@ class StringSet : public QSet<QString> {
 public:
   StringSet() = default;
 
-  void add(const QString& val) { if(!val.isEmpty()) insert(val); }
-  void add(const QStringList& values) {
-    foreach(const QString& value, values) {
-      add(value);
-    }
-  }
-  bool has(const QString& val) const { return contains(val); }
+  void add(const QString& val);
+  void add(const QStringList& values);
 };
 
 }

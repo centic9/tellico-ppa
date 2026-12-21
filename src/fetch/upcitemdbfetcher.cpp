@@ -23,11 +23,13 @@
  ***************************************************************************/
 
 #include "upcitemdbfetcher.h"
+#include "ratelimiter.h"
 #include "../collectionfactory.h"
 #include "../images/imagefactory.h"
 #include "../utils/guiproxy.h"
-#include "../utils/mapvalue.h"
+#include "../utils/objvalue.h"
 #include "../utils/isbnvalidator.h"
+#include "../utils/tellico_utils.h"
 #include "../tellico_debug.h"
 
 #include <KLocalizedString>
@@ -45,22 +47,47 @@
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QUrlQuery>
+#include <QApplicationStatic>
+
+using namespace Qt::Literals::StringLiterals;
+
+using Tellico::Fetch::RateLimiter;
 
 namespace {
   static const int UPCITEMDB_MAX_RETURNS_TOTAL = 20;
   static const char* UPCITEMDB_API_URL = "https://api.upcitemdb.com/prod/trial";
+
+  QList<RateLimiter::Tier> upcTiers() {
+    using namespace std::chrono_literals;
+    // https://www.upcitemdb.com/wp/docs/main/development/api-rate-limits/
+    return {
+      {u"burst"_s, 6, 1min},
+      {u"daily"_s, 100, 24h,
+        {u"x-ratelimit-limit"_s,
+         u"x-ratelimit-remaining"_s,
+         u"x-ratelimit-reset"_s,
+         RateLimiter::ResetFormat::UnixSeconds}}
+    };
+  }
+
+  Q_APPLICATION_STATIC(RateLimiter,
+                       s_upcRateLimiter,
+                       upcTiers())
+
+  RateLimiter& upcLimiter() {
+    return *s_upcRateLimiter;
+  }
 }
 
-using namespace Tellico;
 using Tellico::Fetch::UPCItemDbFetcher;
 
 UPCItemDbFetcher::UPCItemDbFetcher(QObject* parent_)
     : Fetcher(parent_)
-    , m_started(false) {
+    , m_started(false)
+    , m_showLimitMessage(true) {
 }
 
-UPCItemDbFetcher::~UPCItemDbFetcher() {
-}
+UPCItemDbFetcher::~UPCItemDbFetcher() = default;
 
 QString UPCItemDbFetcher::source() const {
   return m_name.isEmpty() ? defaultName() : m_name;
@@ -92,7 +119,17 @@ void UPCItemDbFetcher::search() {
 
 void UPCItemDbFetcher::continueSearch() {
   m_started = true;
+  m_showLimitMessage = true;
+  const auto searchTerms = FieldFormat::splitValue(request().value());
+  for(const auto& searchTerm : searchTerms) {
+    doSearch(searchTerm);
+  }
+  if(m_jobs.isEmpty()) {
+    stop();
+  }
+}
 
+void UPCItemDbFetcher::doSearch(const QString& term_) {
   QUrl u(QString::fromLatin1(UPCITEMDB_API_URL));
   u = u.adjusted(QUrl::StripTrailingSlash);
   u.setPath(u.path() + QLatin1String("/lookup"));
@@ -101,16 +138,18 @@ void UPCItemDbFetcher::continueSearch() {
     case ISBN:
       // do a upc search by 13-digit isbn
       {
-        // only grab first value
-        QString isbn = request().value().section(QLatin1Char(';'), 0);
-        isbn = ISBNValidator::isbn13(isbn);
+        QString isbn = ISBNValidator::isbn13(term_);
         isbn.remove(QLatin1Char('-'));
         q.addQueryItem(QStringLiteral("upc"), isbn);
       }
       break;
 
     case UPC:
-      q.addQueryItem(QStringLiteral("upc"), request().value());
+      {
+        QString term = term_;
+        term.remove(QLatin1Char('-'));
+        q.addQueryItem(QStringLiteral("upc"), term);
+      }
       break;
 
     default:
@@ -121,21 +160,41 @@ void UPCItemDbFetcher::continueSearch() {
   u.setQuery(q);
 
   myLog() << "Reading" << u.toDisplayString();
-  m_job = KIO::storedGet(u, KIO::NoReload, KIO::HideProgressInfo);
-  KJobWidgets::setWindow(m_job, GUI::Proxy::widget());
-  connect(m_job.data(), &KJob::result, this, &UPCItemDbFetcher::slotComplete);
+  QPointer<KIO::StoredTransferJob> job = KIO::storedGet(u, KIO::NoReload, KIO::HideProgressInfo);
+  Tellico::addUserAgent(job);
+  KJobWidgets::setWindow(job, GUI::Proxy::widget());
+  connect(job.data(), &KJob::result, this, &UPCItemDbFetcher::slotComplete);
+  if(upcLimiter().addJob(job)) {
+    m_jobs << job;
+  } else {
+    job->kill();
+    if(const auto msg = upcLimiter().rateMessage(); m_showLimitMessage && !msg.isEmpty()) {
+      myLog() << msg;
+      message(msg, MessageHandler::Warning);
+      m_showLimitMessage = false;
+    }
+  }
+}
+
+void UPCItemDbFetcher::endJob(KIO::StoredTransferJob* job_) {
+  m_jobs.removeOne(job_);
+  if(m_jobs.isEmpty())  {
+    stop();
+  }
 }
 
 void UPCItemDbFetcher::stop() {
   if(!m_started) {
     return;
   }
-  if(m_job) {
-    m_job->kill();
-    m_job = nullptr;
+  for(auto& job : std::as_const(m_jobs)) {
+    if(job) {
+      job->kill();
+    }
   }
+  m_jobs.clear();
   m_started = false;
-  emit signalDone(this);
+  Q_EMIT signalDone(this);
 }
 
 Tellico::Fetch::FetchRequest UPCItemDbFetcher::updateRequest(Data::EntryPtr entry_) {
@@ -160,21 +219,12 @@ Tellico::Fetch::FetchRequest UPCItemDbFetcher::updateRequest(Data::EntryPtr entr
 void UPCItemDbFetcher::slotComplete(KJob* job_) {
   KIO::StoredTransferJob* job = static_cast<KIO::StoredTransferJob*>(job_);
 
-  if(job->error()) {
+  const auto data = job->data();
+  if(data.isEmpty() && job->error()) {
     job->uiDelegate()->showErrorMessage();
-    stop();
+    endJob(job);
     return;
   }
-
-  const QByteArray data = job->data();
-  if(data.isEmpty()) {
-    myDebug() << "No data";
-    stop();
-    return;
-  }
-  // see bug 319662. If fetcher is cancelled, job is killed
-  // if the pointer is retained, it gets double-deleted
-  m_job = nullptr;
 
 #if 0
   myWarning() << "Remove debug from upcitemdbfetcher.cpp";
@@ -189,22 +239,30 @@ void UPCItemDbFetcher::slotComplete(KJob* job_) {
   QJsonDocument doc = QJsonDocument::fromJson(data);
   if(doc.isNull()) {
     myDebug() << "null JSON document";
-    stop();
+    endJob(job);
     return;
   }
   const auto obj = doc.object();
   // check for error
-  if(obj.value(QStringLiteral("code")) == QLatin1String("TOO_FAST")) {
-    const QString msg = obj.value(QStringLiteral("message")).toString();
-    message(msg, MessageHandler::Error);
-    myDebug() << "UPCItemDbFetcher -" << msg;
-    stop();
+  if(obj.value(QLatin1StringView("code")) == QLatin1StringView("TOO_FAST")) {
+    QString msg;
+    if(m_showLimitMessage) {
+      msg = upcLimiter().rateMessage();
+      m_showLimitMessage = false;
+    } else {
+      msg = objValue(obj, "message");
+    }
+    if(!msg.isEmpty()) {
+      message(msg, MessageHandler::Warning);
+      myDebug() << "UPCItemDbFetcher:" << msg;
+    }
+    endJob(job);
     return;
   }
 
   Data::CollPtr coll = CollectionFactory::collection(collectionType(), true);
   if(!coll) {
-    stop();
+    endJob(job);
     return;
   }
 
@@ -214,10 +272,10 @@ void UPCItemDbFetcher::slotComplete(KJob* job_) {
     coll->addField(field);
   }
 
-  const auto results = obj.value(QLatin1String("items")).toArray();
+  const auto results = obj.value(QLatin1StringView("items")).toArray();
   if(results.isEmpty()) {
     myLog() << "No results";
-    stop();
+    endJob(job);
     return;
   }
 
@@ -226,18 +284,18 @@ void UPCItemDbFetcher::slotComplete(KJob* job_) {
 //    myDebug() << "found result:" << result;
 
     Data::EntryPtr entry(new Data::Entry(coll));
-    populateEntry(entry, result.toObject().toVariantMap());
+    populateEntry(entry, result.toObject());
 
     FetchResult* r = new FetchResult(this, entry);
     m_entries.insert(r->uid, entry);
-    emit signalResultFound(r);
+    Q_EMIT signalResultFound(r);
     ++count;
     if(count >= UPCITEMDB_MAX_RETURNS_TOTAL) {
       break;
     }
   }
 
-  stop();
+  endJob(job);
 }
 
 Tellico::Data::EntryPtr UPCItemDbFetcher::fetchEntryHook(uint uid_) {
@@ -265,21 +323,21 @@ Tellico::Data::EntryPtr UPCItemDbFetcher::fetchEntryHook(uint uid_) {
   return entry;
 }
 
-void UPCItemDbFetcher::populateEntry(Data::EntryPtr entry_, const QVariantMap& resultMap_) {
-  entry_->setField(QStringLiteral("title"), mapValue(resultMap_, "title"));
+void UPCItemDbFetcher::populateEntry(Data::EntryPtr entry_, const QJsonObject& obj_) {
+  entry_->setField(QStringLiteral("title"), objValue(obj_, "title"));
   parseTitle(entry_);
-//  entry_->setField(QStringLiteral("year"),  mapValue(resultMap_, "premiered").left(4));
+
   const QString barcode = QStringLiteral("barcode");
   if(optionalFields().contains(barcode)) {
-    entry_->setField(barcode, mapValue(resultMap_, "upc"));
+    entry_->setField(barcode, objValue(obj_, "upc"));
   }
 
   // take the first cover
-  const auto imageList = resultMap_.value(QLatin1String("images")).toList();
+  const auto imageList = obj_[QLatin1StringView("images")].toArray();
   for(const auto& imageValue : imageList) {
     // skip booksamillion images
     const QString image = imageValue.toString();
-    if(!image.isEmpty() && !image.contains(QLatin1String("booksamillion.com"))) {
+    if(!image.isEmpty() && !image.contains(QLatin1StringView("booksamillion.com"))) {
       entry_->setField(QStringLiteral("cover"), image);
       break;
     }
@@ -287,19 +345,19 @@ void UPCItemDbFetcher::populateEntry(Data::EntryPtr entry_, const QVariantMap& r
 
   switch(collectionType()) {
     case Data::Collection::Video:
-      entry_->setField(QStringLiteral("studio"), mapValue(resultMap_, "brand"));
-      entry_->setField(QStringLiteral("plot"), mapValue(resultMap_, "description"));
+      entry_->setField(QStringLiteral("studio"), objValue(obj_, "brand"));
+      entry_->setField(QStringLiteral("plot"), objValue(obj_, "description"));
       break;
 
     case Data::Collection::Book:
-      entry_->setField(QStringLiteral("publisher"), mapValue(resultMap_, "publisher"));
-      entry_->setField(QStringLiteral("isbn"), mapValue(resultMap_, "isbn"));
+      entry_->setField(QStringLiteral("publisher"), objValue(obj_, "publisher"));
+      entry_->setField(QStringLiteral("isbn"), objValue(obj_, "isbn"));
       break;
 
     case Data::Collection::Album:
-      entry_->setField(QStringLiteral("label"), mapValue(resultMap_, "brand"));
+      entry_->setField(QStringLiteral("label"), objValue(obj_, "brand"));
       {
-        const QString cat = mapValue(resultMap_, "category");
+        const QString cat = objValue(obj_, "category");
         if(cat.contains(QStringLiteral("Music CDs"))) {
           entry_->setField(QStringLiteral("medium"), i18n("Compact Disc"));
         }
@@ -308,8 +366,8 @@ void UPCItemDbFetcher::populateEntry(Data::EntryPtr entry_, const QVariantMap& r
 
     case Data::Collection::Game:
     case Data::Collection::BoardGame:
-      entry_->setField(QStringLiteral("publisher"), mapValue(resultMap_, "brand"));
-      entry_->setField(QStringLiteral("description"), mapValue(resultMap_, "description"));
+      entry_->setField(QStringLiteral("publisher"), objValue(obj_, "brand"));
+      entry_->setField(QStringLiteral("description"), objValue(obj_, "description"));
       break;
 
     default:
@@ -322,7 +380,7 @@ void UPCItemDbFetcher::populateEntry(Data::EntryPtr entry_, const QVariantMap& r
 
 void UPCItemDbFetcher::parseTitle(Tellico::Data::EntryPtr entry_) {
   // assume that everything in brackets or parentheses is extra
-  static const QRegularExpression rx(QLatin1String("[\\(\\[](.*?)[\\)\\]]"));
+  static const QRegularExpression rx(QStringLiteral("[\\(\\[](.*?)[\\)\\]]"));
   QString title = entry_->field(QStringLiteral("title"));
   int pos = 0;
   QRegularExpressionMatch match = rx.match(title, pos);
@@ -335,14 +393,14 @@ void UPCItemDbFetcher::parseTitle(Tellico::Data::EntryPtr entry_) {
     match = rx.match(title, pos+1);
   }
   // look for "word1 - word2"
-  static const QRegularExpression dashWords(QLatin1String("(.+) - (.+)"));
+  static const QRegularExpression dashWords(QStringLiteral("(.+) - (.+)"));
   QRegularExpressionMatch dashMatch = dashWords.match(title);
   if(dashMatch.hasMatch()) {
     switch(collectionType()) {
       case Data::Collection::Book:
         title = dashMatch.captured(1);
         {
-          static const QRegularExpression byAuthor(QLatin1String("by (.+)"));
+          static const QRegularExpression byAuthor(QStringLiteral("by (.+)"));
           QRegularExpressionMatch authorMatch = byAuthor.match(dashMatch.captured(2));
           if(authorMatch.hasMatch()) {
             entry_->setField(QStringLiteral("author"), authorMatch.captured(1).simplified());
@@ -376,63 +434,63 @@ bool UPCItemDbFetcher::parseTitleToken(Tellico::Data::EntryPtr entry_, const QSt
 //  myDebug() << "title token:" << token_;
   // if res = true, then the token gets removed from the title
   bool res = false;
-  static const QRegularExpression yearRx(QLatin1String("\\d{4}"));
-  QRegularExpressionMatch yearMatch = yearRx.match(token_);
+  static const QRegularExpression yearRx(QStringLiteral("\\d{4}"));
+  auto yearMatch = yearRx.match(token_);
   if(yearMatch.hasMatch()) {
     entry_->setField(QStringLiteral("year"), yearMatch.captured());
     res = true;
   }
-  if(token_.indexOf(QLatin1String("widescreen"), 0, Qt::CaseInsensitive) > -1 ||
-     token_.indexOf(i18n("Widescreen"), 0, Qt::CaseInsensitive) > -1) {
+  if(token_.contains(QLatin1StringView("widescreen"), Qt::CaseInsensitive) ||
+     token_.contains(i18n("Widescreen"), Qt::CaseInsensitive)) {
     entry_->setField(QStringLiteral("widescreen"), QStringLiteral("true"));
     // res = true; leave it in the title
-  } else if(token_.indexOf(QLatin1String("full screen"), 0, Qt::CaseInsensitive) > -1) {
+  } else if(token_.contains(QLatin1StringView("full screen"), Qt::CaseInsensitive)) {
     // skip, but go ahead and remove from title
     res = true;
-  } else if(token_.indexOf(QLatin1String("standard edition"), 0, Qt::CaseInsensitive) > -1) {
+  } else if(token_.contains(QLatin1StringView("standard edition"), Qt::CaseInsensitive)) {
     // skip, but go ahead and remove from title
     res = true;
-  } else if(token_.indexOf(QLatin1String("import"), 0, Qt::CaseInsensitive) > -1) {
+  } else if(token_.contains(QLatin1StringView("import"), Qt::CaseInsensitive)) {
     // skip, but go ahead and remove from title
     res = true;
   }
-  if(token_.indexOf(QLatin1String("blu-ray"), 0, Qt::CaseInsensitive) > -1) {
+  if(token_.contains(QLatin1StringView("blu-ray"), Qt::CaseInsensitive)) {
     entry_->setField(QStringLiteral("medium"), i18n("Blu-ray"));
     res = true;
-  } else if(token_.indexOf(QLatin1String("hd dvd"), 0, Qt::CaseInsensitive) > -1) {
+  } else if(token_.contains(QLatin1StringView("hd dvd"), Qt::CaseInsensitive)) {
     entry_->setField(QStringLiteral("medium"), i18n("HD DVD"));
     res = true;
-  } else if(token_.indexOf(QLatin1String("vhs"), 0, Qt::CaseInsensitive) > -1) {
+  } else if(token_.contains(QLatin1StringView("vhs"), Qt::CaseInsensitive)) {
     entry_->setField(QStringLiteral("medium"), i18n("VHS"));
     res = true;
   }
-  if(token_.indexOf(QLatin1String("director's cut"), 0, Qt::CaseInsensitive) > -1 ||
-     token_.indexOf(i18n("Director's Cut"), 0, Qt::CaseInsensitive) > -1) {
+  if(token_.contains(QLatin1StringView("director's cut"), Qt::CaseInsensitive) ||
+     token_.contains(i18n("Director's Cut"), Qt::CaseInsensitive)) {
     entry_->setField(QStringLiteral("directors-cut"), QStringLiteral("true"));
     // res = true; leave it in the title
   }
   const QString tokenLower = token_.toLower();
-  if(tokenLower == QLatin1String("ntsc")) {
+  if(tokenLower == QLatin1StringView("ntsc")) {
     entry_->setField(QStringLiteral("format"), i18n("NTSC"));
     res = true;
   }
-  if(tokenLower == QLatin1String("dvd")) {
+  if(tokenLower == QLatin1StringView("dvd")) {
     entry_->setField(QStringLiteral("medium"), i18n("DVD"));
     res = true;
   }
-  if(tokenLower == QLatin1String("cd") && collectionType() == Data::Collection::Album) {
+  if(tokenLower == QLatin1StringView("cd") && collectionType() == Data::Collection::Album) {
     entry_->setField(QStringLiteral("medium"), i18n("Compact Disc"));
     res = true;
   }
-  if(tokenLower == QLatin1String("dvd")) {
+  if(tokenLower == QLatin1StringView("dvd")) {
     entry_->setField(QStringLiteral("medium"), i18n("DVD"));
     res = true;
   }
-  if(token_.indexOf(QLatin1String("series"), 0, Qt::CaseInsensitive) > -1) {
+  if(token_.contains(QLatin1StringView("series"), Qt::CaseInsensitive)) {
     entry_->setField(QStringLiteral("series"), token_);
     res = true;
   }
-  static const QRegularExpression regionRx(QLatin1String("Region [1-9]"));
+  static const QRegularExpression regionRx(QStringLiteral("Region [1-9]"));
   QRegularExpressionMatch match = regionRx.match(token_);
   if(match.hasMatch()) {
     entry_->setField(QStringLiteral("region"), i18n(match.captured().toUtf8().constData()));

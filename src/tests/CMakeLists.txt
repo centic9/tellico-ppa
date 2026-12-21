@@ -7,49 +7,49 @@ set(EXECUTABLE_OUTPUT_PATH ${CMAKE_CURRENT_BINARY_DIR})
 # which is generated in the build directory
 include_directories(${Tellico_BINARY_DIR}/src)
 
-ecm_add_test(entitytest.cpp ../fieldformat.cpp
+ecm_add_test(entitytest.cpp ../fieldformat.cpp ../tellico_debug.cpp
     TEST_NAME entitytest
-    LINK_LIBRARIES Qt${QT_MAJOR_VERSION}::Test utils config
+    LINK_LIBRARIES Qt6::Test utils config
 )
 
 ecm_add_test(comparisontest.cpp
     TEST_NAME comparisontest
-    LINK_LIBRARIES Qt${QT_MAJOR_VERSION}::Test tellicotest tellicomodels
+    LINK_LIBRARIES Qt6::Test tellicotest tellicomodels
 )
 
 ecm_add_test(completiontest.cpp ../fieldcompletion.cpp ../field.cpp ../fieldformat.cpp
     TEST_NAME completiontest
-    LINK_LIBRARIES Qt${QT_MAJOR_VERSION}::Test KF${KF_MAJOR_VERSION}::Completion utils config
+    LINK_LIBRARIES Qt6::Test KF6::Completion utils config
 )
 
-ecm_add_test(cuecattest.cpp
+ecm_add_test(cuecattest.cpp ../fieldformat.cpp
     TEST_NAME cuecattest
-    LINK_LIBRARIES Qt${QT_MAJOR_VERSION}::Test utils
+    LINK_LIBRARIES Qt6::Test utils config
 )
 
-ecm_add_test(isbntest.cpp
+ecm_add_test(isbntest.cpp ../fieldformat.cpp
     TEST_NAME isbntest
-    LINK_LIBRARIES Qt${QT_MAJOR_VERSION}::Test utils
+    LINK_LIBRARIES Qt6::Test utils config
 )
 
-ecm_add_test(lccntest.cpp
+ecm_add_test(lccntest.cpp ../fieldformat.cpp
     TEST_NAME lccntest
-    LINK_LIBRARIES Qt${QT_MAJOR_VERSION}::Test utils
+    LINK_LIBRARIES Qt6::Test utils config
 )
 
 ecm_add_test(lcctest.cpp ../field.cpp ../fieldformat.cpp ../tellico_debug.cpp
     TEST_NAME lcctest
-    LINK_LIBRARIES Qt${QT_MAJOR_VERSION}::Test tellicomodels
+    LINK_LIBRARIES Qt6::Test tellicomodels
 )
 
 ecm_add_test(formattest.cpp ../fieldformat.cpp
     TEST_NAME formattest
-    LINK_LIBRARIES Qt${QT_MAJOR_VERSION}::Test config
+    LINK_LIBRARIES Qt6::Test config
 )
 
 ecm_add_test(fieldtest.cpp ../field.cpp ../fieldformat.cpp
     TEST_NAME fieldtest
-    LINK_LIBRARIES Qt${QT_MAJOR_VERSION}::Test config utils
+    LINK_LIBRARIES Qt6::Test config utils
 )
 
 ecm_add_test(imagetest.cpp
@@ -59,32 +59,32 @@ ecm_add_test(imagetest.cpp
     ../fieldformat.cpp
     ../tellico_debug.cpp
     TEST_NAME imagetest
-    LINK_LIBRARIES Qt${QT_MAJOR_VERSION}::Test KF${KF_MAJOR_VERSION}::Archive images
+    LINK_LIBRARIES Qt6::Test KF6::Archive images
 )
 
 ecm_add_test(imagejobtest.cpp ../fieldformat.cpp ../tellico_debug.cpp
     TEST_NAME imagejobtest
-    LINK_LIBRARIES Qt${QT_MAJOR_VERSION}::Test  KF${KF_MAJOR_VERSION}::Archive images
+    LINK_LIBRARIES Qt6::Test  KF6::Archive images
 )
 
 ecm_add_test(iso6937test.cpp ../tellico_debug.cpp
     TEST_NAME iso6937test
-    LINK_LIBRARIES Qt${QT_MAJOR_VERSION}::Test utils
+    LINK_LIBRARIES Qt6::Test utils
 )
 
 ecm_add_test(iso5426test.cpp ../tellico_debug.cpp
     TEST_NAME iso5426test
-    LINK_LIBRARIES Qt${QT_MAJOR_VERSION}::Test utils
+    LINK_LIBRARIES Qt6::Test utils
 )
 
 ecm_add_test(newstufftest.cpp ../fieldformat.cpp ../tellico_debug.cpp
     TEST_NAME newstufftest
-    LINK_LIBRARIES Qt${QT_MAJOR_VERSION}::Test newstuff config
+    LINK_LIBRARIES Qt6::Test newstuff config
 )
 
 ecm_add_test(rtftest.cpp
     TEST_NAME rtftest
-    LINK_LIBRARIES Qt${QT_MAJOR_VERSION}::Test rtf2html-tellico
+    LINK_LIBRARIES Qt6::Test rtf2html-tellico
 )
 
 set(tellicotest_SRCS
@@ -104,10 +104,10 @@ set(tellicotest_SRCS
 
 add_library(tellicotest STATIC ${tellicotest_SRCS})
 target_link_libraries(tellicotest
-    Qt${QT_MAJOR_VERSION}::Core
-    Qt${QT_MAJOR_VERSION}::Gui
-    KF${KF_MAJOR_VERSION}::I18n
-    KF${KF_MAJOR_VERSION}::ConfigWidgets
+    Qt6::Core
+    Qt6::Gui
+    KF6::I18n
+    KF6::ConfigWidgets
 )
 
 add_dependencies(tellicotest tellico_config)
@@ -126,14 +126,14 @@ set(translatorstest_SRCS
 
 add_library(translatorstest STATIC ${translatorstest_SRCS})
 target_link_libraries(translatorstest
-    Qt${QT_MAJOR_VERSION}::Core
-    Qt${QT_MAJOR_VERSION}::Gui
-    Qt${QT_MAJOR_VERSION}::Widgets
-    Qt${QT_MAJOR_VERSION}::Xml
-    KF${KF_MAJOR_VERSION}::I18n
-    KF${KF_MAJOR_VERSION}::Archive
-    KF${KF_MAJOR_VERSION}::KIOWidgets
-    KF${KF_MAJOR_VERSION}::ConfigWidgets
+    Qt6::Core
+    Qt6::Gui
+    Qt6::Widgets
+    Qt6::Xml
+    KF6::I18n
+    KF6::Archive
+    KF6::KIOWidgets
+    KF6::ConfigWidgets
     ${LIBXML2_LIBRARIES}
     ${LIBXSLT_LIBRARIES}
     ${LIBXSLT_EXSLT_LIBRARIES}
@@ -146,9 +146,10 @@ set(TELLICO_TEST_LIBS
     images
     core
     tellicomodels
-    Qt${QT_MAJOR_VERSION}::Test
-    KF${KF_MAJOR_VERSION}::KIOCore
-    KF${KF_MAJOR_VERSION}::Archive
+    Qt6::Test
+    KF6::KIOCore
+    KF6::Archive
+    KF6::Solid
 )
 
 ecm_add_test(collectiontest.cpp
@@ -174,11 +175,12 @@ ecm_add_test(commandtest.cpp
 
 ecm_add_test(documenttest.cpp
     ../document.cpp
+    ../entryview.cpp
     ../translators/tellicoxmlexporter.cpp
     ../translators/tellicozipexporter.cpp
     ../translators/exporter.cpp
     TEST_NAME documenttest
-    LINK_LIBRARIES ${TELLICO_TEST_LIBS} translatorstest
+    LINK_LIBRARIES ${TELLICO_TEST_LIBS} Qt6::WebEngineWidgets translatorstest
 )
 
 ecm_add_test(entrycomparisontest.cpp
@@ -190,6 +192,12 @@ ecm_add_test(filtertest.cpp
     ../filter.cpp
     ../filterparser.cpp
     TEST_NAME filtertest
+    LINK_LIBRARIES ${TELLICO_TEST_LIBS}
+)
+
+ecm_add_test(ratelimitertest.cpp
+    ../fetch/ratelimiter.cpp
+    TEST_NAME ratelimitertest
     LINK_LIBRARIES ${TELLICO_TEST_LIBS}
 )
 
@@ -205,6 +213,7 @@ ecm_add_test(tellicomodeltest.cpp
     ../translators/tellicoxmlreader.cpp
     ../translators/tellico_xml.cpp
     ../translators/xmlstatehandler.cpp
+    ../../icons/icons.qrc
     TEST_NAME tellicomodeltest
     LINK_LIBRARIES ${TELLICO_TEST_LIBS} ${LIBXML2_LIBRARIES}
 )
@@ -266,7 +275,7 @@ ecm_add_test(citetest.cpp
     ../collections/bibtexcollection.cpp
     ../core/filehandler.cpp
     TEST_NAME citetest
-    LINK_LIBRARIES Qt${QT_MAJOR_VERSION}::Test cite tellicotest config images
+    LINK_LIBRARIES Qt6::Test cite tellicotest config images
 )
 
 ecm_add_test(ciwtest.cpp
@@ -297,6 +306,17 @@ ecm_add_test(csvtest.cpp
     LINK_LIBRARIES ${TELLICO_CSV_LIBS} ${TELLICO_TEST_LIBS} translatorstest
 )
 
+ecm_add_test(collectionfieldsdialogtest.cpp
+    ../collectionfieldsdialog.cpp
+    ../translators/tellico_xml.cpp
+    ../gui/combobox.cpp
+    ../gui/listwidgetitem.cpp
+    ../gui/stringmapwidget.cpp
+    ../gui/stringmapdialog.cpp
+    TEST_NAME collectionfieldsdialogtest
+    LINK_LIBRARIES ${TELLICO_TEST_LIBS} ${LIBXML2_LIBRARIES}
+)
+
 ecm_add_test(datacrowtest.cpp
     ../translators/datacrowimporter.cpp
     TEST_NAME datacrowtest
@@ -322,6 +342,8 @@ ecm_add_test(fieldwidgettest.cpp
     ../gui/datefieldwidget.cpp
     ../gui/datewidget.cpp
     ../gui/spinbox.cpp
+    ../gui/imagewidget.cpp
+    ../gui/imagefieldwidget.cpp
     ../gui/linefieldwidget.cpp
     ../gui/lineedit.cpp
     ../gui/numberfieldwidget.cpp
@@ -339,11 +361,15 @@ ecm_add_test(fieldwidgettest.cpp
     TEST_NAME fieldwidgettest
     LINK_LIBRARIES translatorstest
         ${TELLICO_TEST_LIBS}
-        KF${KF_MAJOR_VERSION}::XmlGui
-        KF${KF_MAJOR_VERSION}::SonnetCore
-        KF${KF_MAJOR_VERSION}::SonnetUi
-        KF${KF_MAJOR_VERSION}::TextWidgets
+        KF6::XmlGui
+        KF6::SonnetCore
+        KF6::SonnetUi
+        KF6::TextWidgets
+        KF6::KIOFileWidgets
 )
+if(KSaneWidgets6_FOUND)
+    target_link_libraries(fieldwidgettest KSaneWidgets6)
+endif()
 
 ecm_add_test(filelistingtest.cpp
     ../translators/filelistingimporter.cpp
@@ -354,10 +380,10 @@ ecm_add_test(filelistingtest.cpp
     ../gui/collectiontypecombo.cpp
     ../gui/combobox.cpp
     TEST_NAME filelistingtest
-    LINK_LIBRARIES translatorstest ${TELLICO_TEST_LIBS} KF${KF_MAJOR_VERSION}::Solid #order of libs here is important
+    LINK_LIBRARIES translatorstest ${TELLICO_TEST_LIBS} KF6::Solid #order of libs here is important
 )
-if(KF${KF_MAJOR_VERSION}FileMetaData_FOUND)
-    target_link_libraries(filelistingtest KF${KF_MAJOR_VERSION}::FileMetaData)
+if(KF6FileMetaData_FOUND)
+    target_link_libraries(filelistingtest KF6::FileMetaData)
 endif()
 if(Exempi_FOUND)
     target_link_libraries(filelistingtest ${Exempi_LIBRARIES})
@@ -415,6 +441,12 @@ ecm_add_test(modstest.cpp
     LINK_LIBRARIES ${TELLICO_TEST_LIBS} translatorstest
 )
 
+ecm_add_test(onmyshelftest.cpp
+    ../translators/onmyshelfimporter.cpp
+    TEST_NAME onmyshelftest
+    LINK_LIBRARIES ${TELLICO_TEST_LIBS} translatorstest
+)
+
 ecm_add_test(referencertest.cpp
     ../translators/referencerimporter.cpp
     TEST_NAME referencertest
@@ -428,6 +460,11 @@ ecm_add_test(ristest.cpp
     LINK_LIBRARIES ${TELLICO_TEST_LIBS}
 )
 
+ecm_add_test(filehandlertest.cpp ../tellico_debug.cpp
+    TEST_NAME filehandlertest
+    LINK_LIBRARIES Qt6::Test core
+)
+
 ecm_add_test(tellicoreadtest.cpp
     ../translators/tellicoxmlexporter.cpp
     ../translators/tellicozipexporter.cpp
@@ -437,9 +474,24 @@ ecm_add_test(tellicoreadtest.cpp
     LINK_LIBRARIES ${TELLICO_TEST_LIBS} translatorstest
 )
 
+ecm_add_test(tellicoxmlreadertest.cpp
+    TEST_NAME tellicoxmlreadertest
+    LINK_LIBRARIES translatorstest ${TELLICO_TEST_LIBS}
+)
+
 ecm_add_test(vinoxmltest.cpp
     ../translators/vinoxmlimporter.cpp
     TEST_NAME vinoxmltest
+    LINK_LIBRARIES ${TELLICO_TEST_LIBS} translatorstest
+)
+
+ecm_add_test(xsltexportertest.cpp
+    ../translators/xsltexporter.cpp
+    ../translators/tellicoxmlexporter.cpp
+    ../translators/tellicozipexporter.cpp
+    ../translators/exporter.cpp
+    ../document.cpp
+    TEST_NAME xsltexportertest
     LINK_LIBRARIES ${TELLICO_TEST_LIBS} translatorstest
 )
 
@@ -452,6 +504,7 @@ set(fetcherstest_SRCS
     ../fetch/fetchmanager.cpp
     ../fetch/messagehandler.cpp
     ../fetch/configwidget.cpp
+    ../fetch/ratelimiter.cpp
     ../document.cpp
     ../translators/tellicoxmlexporter.cpp
     ../translators/tellicozipexporter.cpp
@@ -472,19 +525,19 @@ set(fetcherstest_SRCS
 add_library(fetcherstest STATIC ${fetcherstest_SRCS})
 target_link_libraries(fetcherstest
     translatorstest
-    Qt${QT_MAJOR_VERSION}::Core
-    Qt${QT_MAJOR_VERSION}::Gui
-    Qt${QT_MAJOR_VERSION}::DBus
-    KF${KF_MAJOR_VERSION}::ConfigCore
-    KF${KF_MAJOR_VERSION}::ConfigGui
-    KF${KF_MAJOR_VERSION}::ConfigWidgets
-    KF${KF_MAJOR_VERSION}::I18n
-    KF${KF_MAJOR_VERSION}::Archive
-    KF${KF_MAJOR_VERSION}::IconThemes
-    KF${KF_MAJOR_VERSION}::XmlGui
-    KF${KF_MAJOR_VERSION}::SonnetCore
-    KF${KF_MAJOR_VERSION}::SonnetUi
-    KF${KF_MAJOR_VERSION}::KIOGui
+    Qt6::Core
+    Qt6::Gui
+    Qt6::DBus
+    KF6::ConfigCore
+    KF6::ConfigGui
+    KF6::ConfigWidgets
+    KF6::I18n
+    KF6::Archive
+    KF6::IconThemes
+    KF6::XmlGui
+    KF6::SonnetCore
+    KF6::SonnetUi
+    KF6::KIOGui
     ${LIBXML2_LIBRARIES}
     ${LIBXSLT_LIBRARIES}
     ${LIBXSLT_EXSLT_LIBRARIES}
@@ -500,16 +553,16 @@ ecm_add_test(pdftest.cpp
     ../translators/filereader.cpp
     ../entryupdatejob.cpp
     TEST_NAME pdftest
-    LINK_LIBRARIES fetcherstest translatorstest ${TELLICO_TEST_LIBS} KF${KF_MAJOR_VERSION}::Solid #order of libs here is important
+    LINK_LIBRARIES fetcherstest translatorstest ${TELLICO_TEST_LIBS} KF6::Solid #order of libs here is important
 )
 if(Exempi_FOUND)
     target_link_libraries(pdftest ${Exempi_LIBRARIES})
 endif()
-if(Poppler_Qt${QT_MAJOR_VERSION}_FOUND)
-    target_link_libraries(pdftest Poppler::Qt${QT_MAJOR_VERSION})
+if(Poppler_Qt6_FOUND)
+    target_link_libraries(pdftest Poppler::Qt6)
 endif()
-if(KF${KF_MAJOR_VERSION}FileMetaData_FOUND)
-    target_link_libraries(pdftest KF${KF_MAJOR_VERSION}::FileMetaData)
+if(KF6FileMetaData_FOUND)
+    target_link_libraries(pdftest KF6::FileMetaData)
 endif()
 
 # fetcher tests from here down
@@ -534,9 +587,9 @@ ecm_add_test(fetchertest.cpp
     LINK_LIBRARIES fetch
         translatorstest
         ${TELLICO_TEST_LIBS}
-        KF${KF_MAJOR_VERSION}::XmlGui
-        KF${KF_MAJOR_VERSION}::SonnetCore
-        KF${KF_MAJOR_VERSION}::SonnetUi
+        KF6::XmlGui
+        KF6::SonnetCore
+        KF6::SonnetUi
 )
 
 ecm_add_test(entryupdatejobtest.cpp
@@ -581,6 +634,9 @@ ecm_add_test(bibliosharefetchertest.cpp
 
 ecm_add_test(boardgamegeekfetchertest.cpp
     ../fetch/boardgamegeekfetcher.cpp
+    ../fetch/videogamegeekfetcher.cpp
+    ../fetch/rpggeekfetcher.cpp
+    ../fetch/abstractbggfetcher.cpp
     TEST_NAME boardgamegeekfetchertest
     LINK_LIBRARIES fetcherstest ${TELLICO_TEST_LIBS}
 )
@@ -630,15 +686,22 @@ ecm_add_test(discogsfetchertest.cpp
     LINK_LIBRARIES fetcherstest ${TELLICO_TEST_LIBS}
 )
 
+ecm_add_test(doifetchertest.cpp
+    ../fetch/doifetcher.cpp
+    ../translators/bibteximporter.cpp
+    TEST_NAME doifetchertest
+    LINK_LIBRARIES fetcherstest ${TELLICO_BTPARSE_LIBS} ${TELLICO_TEST_LIBS}
+)
+
 ecm_add_test(doubanfetchertest.cpp
     ../fetch/doubanfetcher.cpp
     TEST_NAME doubanfetchertest
     LINK_LIBRARIES fetcherstest ${TELLICO_TEST_LIBS}
 )
 
-ecm_add_test(dvdfrfetchertest.cpp
-    ../fetch/dvdfrfetcher.cpp
-    TEST_NAME dvdfrfetchertest
+ecm_add_test(entrezfetchertest.cpp
+    ../fetch/entrezfetcher.cpp
+    TEST_NAME entrezfetchertest
     LINK_LIBRARIES fetcherstest ${TELLICO_TEST_LIBS}
 )
 
@@ -652,9 +715,9 @@ ecm_add_test(externalfetchertest.cpp
         newstuff
         ${TELLICO_BTPARSE_LIBS}
         ${TELLICO_TEST_LIBS}
-        KF${KF_MAJOR_VERSION}::SonnetCore
-        KF${KF_MAJOR_VERSION}::SonnetUi
-        KF${KF_MAJOR_VERSION}::XmlGui
+        KF6::SonnetCore
+        KF6::SonnetUi
+        KF6::XmlGui
 )
 
 ecm_add_test(filmaffinityfetchertest.cpp
@@ -691,6 +754,12 @@ ecm_add_test(giantbombfetchertest.cpp
     LINK_LIBRARIES fetcherstest ${TELLICO_TEST_LIBS}
 )
 
+ecm_add_test(goodreadsfetchertest.cpp
+    ../fetch/goodreadsfetcher.cpp
+    TEST_NAME goodreadsfetchertest
+    LINK_LIBRARIES fetcherstest ${TELLICO_TEST_LIBS}
+)
+
 ecm_add_test(googlebookfetchertest.cpp
     ../fetch/googlebookfetcher.cpp
     TEST_NAME googlebookfetchertest
@@ -702,6 +771,13 @@ ecm_add_test(googlescholarfetchertest.cpp
     ../translators/bibteximporter.cpp
     TEST_NAME googlescholarfetchertest
     LINK_LIBRARIES fetcherstest translatorstest ${TELLICO_BTPARSE_LIBS} ${TELLICO_TEST_LIBS}
+)
+
+ecm_add_test(hardcoverfetchertest.cpp
+    ../fetch/hardcoverfetcher.cpp
+    ../fetch/hardcoverfetcher_query.cpp
+    TEST_NAME hardcoverfetchertest
+    LINK_LIBRARIES fetcherstest ${TELLICO_TEST_LIBS}
 )
 
 ecm_add_test(hathitrustfetchertest.cpp
@@ -736,6 +812,12 @@ ecm_add_test(isbndbfetchertest.cpp
     LINK_LIBRARIES fetcherstest ${TELLICO_TEST_LIBS}
 )
 
+ecm_add_test(isfdbfetchertest.cpp
+    ../fetch/isfdbfetcher.cpp
+    TEST_NAME isfdbfetchertest
+    LINK_LIBRARIES fetcherstest ${TELLICO_TEST_LIBS}
+)
+
 ecm_add_test(itunesfetchertest.cpp
     ../fetch/itunesfetcher.cpp
     TEST_NAME itunesfetchertest
@@ -757,6 +839,12 @@ ecm_add_test(kinopoiskfetchertest.cpp
 ecm_add_test(kinoteatrfetchertest.cpp
     ../fetch/kinoteatrfetcher.cpp
     TEST_NAME kinoteatrfetchertest
+    LINK_LIBRARIES fetcherstest ${TELLICO_TEST_LIBS}
+)
+
+ecm_add_test(metronfetchertest.cpp
+    ../fetch/metronfetcher.cpp
+    TEST_NAME metronfetchertest
     LINK_LIBRARIES fetcherstest ${TELLICO_TEST_LIBS}
 )
 
@@ -823,6 +911,9 @@ ecm_add_test(omdbfetchertest.cpp
 
 ecm_add_test(rpggeekfetchertest.cpp
     ../fetch/rpggeekfetcher.cpp
+    ../fetch/boardgamegeekfetcher.cpp
+    ../fetch/videogamegeekfetcher.cpp
+    ../fetch/abstractbggfetcher.cpp
     TEST_NAME rpggeekfetchertest
     LINK_LIBRARIES fetcherstest translatorstest ${TELLICO_TEST_LIBS}
 )
@@ -878,6 +969,9 @@ ecm_add_test(vgcollectfetchertest.cpp
 
 ecm_add_test(videogamegeekfetchertest.cpp
     ../fetch/videogamegeekfetcher.cpp
+    ../fetch/boardgamegeekfetcher.cpp
+    ../fetch/rpggeekfetcher.cpp
+    ../fetch/abstractbggfetcher.cpp
     TEST_NAME videogamegeekfetchertest
     LINK_LIBRARIES fetcherstest ${TELLICO_TEST_LIBS}
 )

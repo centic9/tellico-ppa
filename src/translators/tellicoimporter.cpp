@@ -28,6 +28,7 @@
 #include "../images/imagefactory.h"
 #include "../core/tellico_strings.h"
 #include "../utils/guiproxy.h"
+#include "../utils/string_utils.h"
 #include "../tellico_debug.h"
 
 #include <KLocalizedString>
@@ -55,27 +56,24 @@ TellicoImporter::TellicoImporter(const QString& text_) : DataImporter(text_),
     m_cancelled(false), m_hasImages(false), m_buffer(nullptr), m_zip(nullptr), m_imgDir(nullptr) {
 }
 
-TellicoImporter::~TellicoImporter() {
-}
+TellicoImporter::~TellicoImporter() = default;
 
 Tellico::Data::CollPtr TellicoImporter::collection() {
   if(m_coll) {
     return m_coll;
   }
 
-  QByteArray s; // read first 5 characters
-  if(source() == URL) {
-    if(!fileRef().open()) {
-      return Data::CollPtr();
+  auto getFirstData = [this] {
+    if(source() == URL && fileRef().open()) {
+      return fileRef().file()->peek(5);
+    } else {
+      return QByteArray(data().constData(), 6);
     }
-    QIODevice* f = fileRef().file();
-    s = f->peek(5);
-  } else {
-    if(data().size() < 5) {
-      m_format = Error;
-      return Data::CollPtr();
-    }
-    s = QByteArray(data().constData(), 6);
+  };
+  const auto s = getFirstData(); // read first 5 characters
+  if(s.size() < 5) {
+    m_format = Error;
+    return Data::CollPtr();
   }
 
   // hack for processEvents and deletion
@@ -99,11 +97,13 @@ void TellicoImporter::loadXMLData(const QByteArray& data_, bool loadImages_) {
   TellicoXmlReader reader(m_baseUrl);
   reader.setLoadImages(loadImages_);
   reader.setShowImageLoadErrors(options() & ImportShowImageErrors);
+  reader.setImagePathsAsLinks(options() & ImportImagesAsLinks);
+  reader.setExtendAllowedValues(options() & ImportExtendAllowed);
   bool success = true;
 
   const int blockSize = qMax(data_.size()/100 + 1, MIN_BLOCK_SIZE);
   int pos = 0;
-  emit signalTotalSteps(this, data_.size());
+  Q_EMIT signalTotalSteps(this, data_.size());
 
   // hack to allow processEvents
   QPointer<TellicoImporter> thisPtr(this);
@@ -118,7 +118,8 @@ void TellicoImporter::loadXMLData(const QByteArray& data_, bool loadImages_) {
       QByteArray newData = XML::recoverFromBadXMLName(data_);
       if(newData.length() == data_.length()) {
         // might be bug 443845 with invalid XML control characters
-        newData = XML::removeInvalidXml(data_);
+        const auto newString = Tellico::removeControlCodes(QString::fromUtf8(data_));
+        newData = newString.toUtf8();
       }
       if(newData.length() < data_.length()) {
         myDebug() << "Reloading the XML data.";
@@ -128,12 +129,17 @@ void TellicoImporter::loadXMLData(const QByteArray& data_, bool loadImages_) {
     }
     pos += blockSize;
     if(thisPtr && showProgress) {
-      emit signalProgress(this, pos);
+      Q_EMIT signalProgress(this, pos);
       qApp->processEvents();
     }
   }
   if(!thisPtr) {
     return;
+  }
+  // PrematureEndOfDocumentError is expected between data chunks but must
+  // not be accepted after the final chunk.
+  if(!m_cancelled) {
+    success = success && reader.isComplete();
   }
 
   if(!success) {

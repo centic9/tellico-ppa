@@ -60,7 +60,7 @@ QValidator::State UPCValidator::validate(QString& input_, int& pos_) const {
     QValidator::State s = val.validate(input_, pos_);
     if(s == QValidator::Acceptable) {
       m_isbn = true;
-      emit signalISBN();
+      Q_EMIT signalISBN();
     }
     return s;
   }
@@ -91,17 +91,19 @@ void UPCValidator::fixup(QString& input_) const {
     int p = 0;
     int state = val.validate(s, p);
     if(state == QValidator::Acceptable) {
-      emit signalISBN();
+      Q_EMIT signalISBN();
       input_ = s;
     }
   }
 }
 
 QValidator::State Tellico::CueCat::decode(QString& input_) {
-  if(input_.length() < 3) {
+  if(input_.isEmpty() ||
+     input_ == QLatin1StringView(".") ||
+     input_ == QLatin1StringView(".C")) {
     return QValidator::Intermediate;
   }
- if(!input_.startsWith(QLatin1String(".C3"))) { // all cuecat codes start with .C3
+  if(!input_.startsWith(QLatin1String(".C3"))) { // all cuecat codes start with .C3
     return QValidator::Invalid;
   }
   const int periods = input_.count(QLatin1Char('.'));

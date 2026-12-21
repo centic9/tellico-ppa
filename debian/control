@@ -1,72 +1,71 @@
 Source: tellico
 Section: kde
-Priority: optional
-Maintainer: Kubuntu Developers <kubuntu-devel@lists.ubuntu.com>
-XSBC-Original-Maintainer: Debian KDE Extras Team <pkg-kde-extras@alioth-lists.debian.net>
+Maintainer: Debian KDE Extras Team <pkg-kde-extras@alioth-lists.debian.net>
 Uploaders: Pino Toscano <pino@debian.org>,
-Build-Depends: debhelper-compat (= 13),
-               dh-apparmor,
+Build-Depends: debhelper-compat (= 14),
                dh-sequence-kf6,
                dh-sequence-python3,
                breeze-icon-theme <!nocheck>,
                cmake (>= 3.16~),
-               dbus <!nocheck>,
-               extra-cmake-modules,
+               dbus-daemon <!nocheck>,
+               extra-cmake-modules (>= 6.0.0~),
                gettext,
                kio6 <!nocheck>,
-               libbtparse-dev,
+               kio-extras <!nocheck>,
                libcdio-dev,
                libcsv-dev,
                libexempi-dev,
-               libkf6archive-dev (>= 5.240.0~),
-               libkf6codecs-dev (>= 5.240.0~),
-               libkf6colorscheme-dev (>= 5.240.0~),
-               libkf6completion-dev (>= 5.240.0~),
-               libkf6config-dev (>= 5.240.0~),
-               libkf6configwidgets-dev (>= 5.240.0~),
-               libkf6coreaddons-dev (>= 5.240.0~),
-               libkf6crash-dev (>= 5.240.0~),
-               libkf6doctools-dev (>= 5.240.0~),
-               libkf6filemetadata-dev (>= 5.240.0~),
-               libkf6guiaddons-dev (>= 5.240.0~),
-               libkf6i18n-dev (>= 5.240.0~),
-               libkf6iconthemes-dev (>= 5.240.0~),
-               libkf6itemmodels-dev (>= 5.240.0~),
-               libkf6jobwidgets-dev (>= 5.240.0~),
-               libkf6kio-dev (>= 5.240.0~),
-               libkf6newstuff-dev (>= 5.240.0~),
-               libkf6solid-dev (>= 5.240.0~),
-               libkf6sonnet-dev (>= 5.240.0~),
-               libkf6textwidgets-dev (>= 5.240.0~),
-               libkf6widgetsaddons-dev (>= 5.240.0~),
-               libkf6xmlgui-dev (>= 5.240.0~),
+               libkf6archive-dev (>= 6.0.0~),
+               libkf6codecs-dev (>= 6.0.0~),
+               libkf6colorscheme-dev (>= 6.0.0~),
+               libkf6completion-dev (>= 6.0.0~),
+               libkf6config-dev (>= 6.0.0~),
+               libkf6configwidgets-dev (>= 6.0.0~),
+               libkf6coreaddons-dev (>= 6.0.0~),
+               libkf6crash-dev (>= 6.0.0~),
+               libkf6doctools-dev (>= 6.0.0~),
+               libkf6filemetadata-bin <!nocheck>,
+               libkf6filemetadata-dev (>= 6.0.0~),
+               libkf6guiaddons-dev (>= 6.0.0~),
+               libkf6i18n-dev (>= 6.0.0~),
+               libkf6iconthemes-dev (>= 6.0.0~),
+               libkf6itemmodels-dev (>= 6.0.0~),
+               libkf6jobwidgets-dev (>= 6.0.0~),
+               libkf6kio-dev (>= 6.0.0~),
+               libkf6newstuff-dev (>= 6.0.0~),
+               libkf6solid-dev (>= 6.0.0~),
+               libkf6sonnet-dev (>= 6.0.0~),
+               libkf6textwidgets-dev (>= 6.0.0~),
+               libkf6widgetsaddons-dev (>= 6.0.0~),
+               libkf6xmlgui-dev (>= 6.0.0~),
                libkcddb6-dev,
                libksane-dev,
                libpoppler-qt6-dev [!i386],
                libtag-dev,
                libxml2-dev,
+               libxml2-utils <!nocheck>,
                libxslt1-dev,
-               libyaz-dev,
+               libyaz-dev (>= 3.0~),
+               locales-all <!nocheck>,
                pkgconf,
                python3:any,
-               qt6-base-dev (>= 6.4.0~),
-               qt6-charts-dev (>= 6.4.0~),
-               qt6-webengine-dev (>= 6.4.0~),
+               qt6-base-dev (>= 6.5.0~),
+               qt6-charts-dev (>= 6.5.0~),
+               qt6-svg-plugins <!nocheck>,
+               qt6-webengine-dev (>= 6.5.0~),
                tidy <!nocheck>,
                xauth <!nocheck>,
                xvfb <!nocheck>,
-               yaz <!nocheck>,
-Standards-Version: 4.7.2
-Rules-Requires-Root: no
+               yaz (>= 3.0~) <!nocheck>,
+Standards-Version: 4.7.4
 Homepage: https://tellico-project.org/
-Vcs-Browser: https://git.launchpad.net/~kubuntu-packagers/kubuntu-packaging/+git/tellico
-Vcs-Git: https://git.launchpad.net/~kubuntu-packagers/kubuntu-packaging/+git/tellico
+Vcs-Browser: https://salsa.debian.org/qt-kde-team/extras/tellico
+Vcs-Git: https://salsa.debian.org/qt-kde-team/extras/tellico.git
 
 Package: tellico
 Architecture: any
-Depends: tellico-data (= ${source:Version}), ${misc:Depends}, ${shlibs:Depends},
-Recommends: kio-extras, tellico-doc,
-Suggests: apparmor
+Depends: tellico-data (= ${source:Version}),
+Recommends: libkf6filemetadata-bin, kio-extras, tellico-doc,
 Description: Collection manager for books, videos, music, etc
  Tellico is a collection manager for KDE. It includes default collections for
  books, bibliographies, comic books, videos, music, coins, stamps, trading
@@ -88,7 +87,6 @@ Description: Collection manager for books, videos, music, etc
 Package: tellico-doc
 Section: doc
 Architecture: all
-Depends: ${misc:Depends},
 Recommends: khelpcenter, tellico,
 Description: Collection manager for books, videos, music, etc [doc]
  Tellico is a collection manager for KDE. It includes default collections for
@@ -112,7 +110,6 @@ Description: Collection manager for books, videos, music, etc [doc]
 
 Package: tellico-data
 Architecture: all
-Depends: ${misc:Depends}, ${perl:Depends}, ${python3:Depends},
 Recommends: tellico,
 Breaks: tellico-scripts (<< 4.0-2~),
 Replaces: tellico-scripts (<< 4.0-2~),
@@ -140,7 +137,6 @@ Description: Collection manager for books, videos, music, etc [data]
 Package: tellico-scripts
 Section: oldlibs
 Architecture: all
-Depends: ${misc:Depends},
 Description: transitional package for tellico-data
  Tellico is a collection manager for KDE. It includes default collections for
  books, bibliographies, comic books, videos, music, coins, stamps, trading

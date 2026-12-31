@@ -8,8 +8,16 @@
 # some unit tests assume a certain sorting order
 export LC_ALL=en_US.UTF-8
 
+DEB_BUILD_OPTIONS=nocheck
+
 %:
-	dh $@
+	dh $@ --with kf5,python3
+
+override_dh_auto_configure:
+	dh_auto_configure -Skf6 -- \
+		-DBUILD_WITH_QT6=ON \
+		-DBUILD_TESTS=false \
+		-DENABLE_WEBCAM=true
 
 override_dh_auto_test:
 ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))

@@ -29,10 +29,8 @@
 #include "imagejob.h"
 #include "../config/tellico_config.h"
 #include "../utils/tellico_utils.h"
-#include "../utils/gradient.h"
 #include "../tellico_debug.h"
 
-#include <KColorUtils>
 #include <KZip>
 #include <KIO/Global>
 #include <KProtocolManager>
@@ -41,6 +39,7 @@
 #include <QFileInfo>
 #include <QDir>
 #include <QTimer>
+#include <QImageReader>
 
 using namespace Tellico;
 using Tellico::ImageFactory;
@@ -67,6 +66,22 @@ public:
   QTimer releaseImagesTimer;
 };
 
+inline
+bool tryCacheInsert(Tellico::Data::Image* img, QCache<QString, Data::Image>& cache) {
+  // if sizeInBytes() is greater than maxCost, then trying and failing to insert it would
+  // mean the image gets deleted
+  if(img->sizeInBytes() >= cache.maxCost()) {
+    myWarning() << "Increasing image cache size to" << 2*img->sizeInBytes();
+    cache.setMaxCost(2*img->sizeInBytes());
+  }
+  return cache.insert(img->id(), img, img->sizeInBytes());
+}
+
+inline
+QString cacheKey(const QString& id, const int width, const int height) {
+  return id + QLatin1Char('|') + QString::number(width) + QLatin1Char('|') + QString::number(height);
+}
+
 ImageFactory::ImageFactory() : QObject(), d(new Private()) {
 }
 
@@ -81,7 +96,7 @@ void ImageFactory::init() {
   factory = new ImageFactory();
   const QUrl dataDir = QUrl::fromLocalFile(Tellico::saveLocation(QStringLiteral("data/")));
   factory->d->dataImageDir.setDirectory(dataDir);
-  myLog() << "Setting local image dir:" << factory->d->dataImageDir.dir().url(QUrl::PreferLocalFile);
+  myLog() << "Setting data image dir:" << factory->d->dataImageDir.dir().toDisplayString(QUrl::PreferLocalFile);
 
   myLog() << "Setting max image cache cost:" << Config::imageCacheSize();
   factory->d->imageCache.setMaxCost(Config::imageCacheSize());
@@ -90,10 +105,12 @@ void ImageFactory::init() {
 
   factory->d->releaseImagesTimer.setSingleShot(true);
   connect(&factory->d->releaseImagesTimer, &QTimer::timeout, factory, &ImageFactory::releaseImages);
+
+  QImageReader::setAllocationLimit(std::max(QImageReader::allocationLimit(), 2 * 1024)); // 2 GB minimum
 }
 
 Tellico::ImageFactory* ImageFactory::self() {
-  Q_ASSERT(factory && "ImageFactory is not initialized!");
+  Q_ASSERT_X(factory, "ImageFactory::self", "ImageFactory is not initialized!");
   return factory;
 }
 
@@ -111,7 +128,7 @@ QUrl ImageFactory::localDir() {
 }
 
 QUrl ImageFactory::imageDir() {
-  Q_ASSERT(factory);
+  Q_ASSERT_X(factory, "ImageFactory::imageDir()", "ImageFactory is not initialized!");
   switch(cacheDir()) {
     case LocalDir: return localDir();
     case DataDir: return dataDir();
@@ -136,7 +153,7 @@ Tellico::ImageFactory::CacheDir ImageFactory::cacheDir() {
 }
 
 QString ImageFactory::addImage(const QUrl& url_, bool quiet_, const QUrl& refer_, bool link_) {
-  Q_ASSERT(factory && "ImageFactory is not initialized!");
+  Q_ASSERT_X(factory, "ImageFactory::addImage", "ImageFactory is not initialized!");
   return factory->addImageImpl(url_, quiet_, refer_, link_).id();
 }
 
@@ -145,12 +162,15 @@ const Tellico::Data::Image& ImageFactory::addImageImpl(const QUrl& url_, bool qu
     myDebug() << "Returning null image";
     return Data::Image::null;
   }
+  myLog() << "Loading image from url:" << url_.toDisplayString(QUrl::PreferLocalFile | QUrl::NormalizePathSegments);
   ImageJob* job = new ImageJob(url_, QString(), quiet_);
   job->setLinkOnly(link_);
   job->setReferrer(refer_);
 
   if(!job->exec()) {
-    myDebug() << "ImageJob failed to exec:" << job->errorString();
+    if(!job->errorString().isEmpty()) {
+      myWarning() << "ImageJob failed:" << job->errorString();
+    }
     // ERR_UNKNOWN is used when the returned image is truly null
     // rather than network error or some such
     if(job->error() == KIO::ERR_UNKNOWN) {
@@ -161,26 +181,29 @@ const Tellico::Data::Image& ImageFactory::addImageImpl(const QUrl& url_, bool qu
 
   const Data::Image& img = job->image();
   if(img.isNull()) {
-    myDebug() << "Null image for" << url_.toDisplayString();
+    myDebug() << "Null image for" << url_.toDisplayString(QUrl::PreferLocalFile | QUrl::NormalizePathSegments);
     return Data::Image::null;
   }
 
-  myLog() << "Loading image from url:" << img.id() << url_.toDisplayString(QUrl::PreferLocalFile | QUrl::NormalizePathSegments);
   // hold the image in memory since it probably isn't written locally to disk yet
-  if(!d->imageDict.contains(img.id())) {
-    d->imageDict.insert(img.id(), new Data::Image(img));
-    s_imageInfoMap.insert(img.id(), Data::ImageInfo(img));
+  bool putInDict = true;
+  if(link_ && url_.isLocalFile()) {
+    putInDict = !tryCacheInsert(new Data::Image(img), d->imageCache);
   }
+  if(putInDict && !d->imageDict.contains(img.id())) {
+    d->imageDict.insert(img.id(), new Data::Image(img));
+  }
+  s_imageInfoMap.insert(img.id(), Data::ImageInfo(img));
   return img;
 }
 
 QString ImageFactory::addImage(const QImage& image_, const QString& format_) {
-  Q_ASSERT(factory && "ImageFactory is not initialized!");
+  Q_ASSERT_X(factory, "ImageFactory::addImage(QImage)", "ImageFactory is not initialized!");
   return factory->addImageImpl(image_, format_).id();
 }
 
 QString ImageFactory::addImage(const QPixmap& pix_, const QString& format_) {
-  Q_ASSERT(factory && "ImageFactory is not initialized!");
+  Q_ASSERT_X(factory, "ImageFactory::addImage(QPixmap)", "ImageFactory is not initialized!");
   return factory->addImageImpl(pix_.toImage(), format_).id();
 }
 
@@ -204,7 +227,7 @@ const Tellico::Data::Image& ImageFactory::addImageImpl(const QImage& image_, con
 }
 
 QString ImageFactory::addImage(const QByteArray& data_, const QString& format_, const QString& id_) {
-  Q_ASSERT(factory && "ImageFactory is not initialized!");
+  Q_ASSERT_X(factory, "ImageFactory::addImage(QByteArray)", "ImageFactory is not initialized!");
   return factory->addImageImpl(data_, format_, id_).id();
 }
 
@@ -261,26 +284,12 @@ const Tellico::Data::Image& ImageFactory::addCachedImageImpl(const QString& id_,
   }
 
   s_imageInfoMap.insert(img->id(), Data::ImageInfo(*img));
-
-  // if sizeInBytes() is greater than maxCost, then trying and failing to insert it would
-  // mean the image gets deleted
-  if(img->sizeInBytes() > d->imageCache.maxCost()) {
-    // can't hold it in the cache
-    myWarning() << "Image cache is unable to hold the image, it's too big!";
-    myWarning() << "Image name is " << img->id();
-    myWarning() << "Image size is " << img->sizeInBytes();
-    myWarning() << "Max cache size is " << d->imageCache.maxCost();
-
-    // add it back to the dict, but add the image to the list of
-    // images to release later. Necessary to avoid a memory leak since new Image()
-    // was called, we need to keep the pointer
-    d->imageDict.insert(img->id(), img);
-    s_imagesToRelease.add(img->id());
-  } else if(!d->imageCache.insert(img->id(), img, img->sizeInBytes())) {
+  if(!tryCacheInsert(img, d->imageCache)) {
     // at this point, img has been deleted!
     myWarning() << "Unable to insert into image cache";
     return Data::Image::null;
   }
+  s_imagesToRelease.add(img->id());
   return *img;
 }
 
@@ -319,8 +328,9 @@ bool ImageFactory::writeCachedImage(const QString& id_, CacheDir dir_, bool forc
       Data::Image* img = factory->d->imageDict.take(id_);
       Q_ASSERT(img);
       // imageCache.insert will delete the image by itself if the cost exceeds the cache size
-      if(factory->d->imageCache.insert(img->id(), img, img->sizeInBytes())) {
+      if(tryCacheInsert(img, factory->d->imageCache)) {
         s_imageInfoMap.remove(id_);
+        s_imagesToRelease.add(id_);
       }
     }
   }
@@ -331,7 +341,7 @@ bool ImageFactory::writeCachedImage(const QString& id_, ImageDirectory* imgDir_,
   if(id_.isEmpty() || !imgDir_) {
     return false;
   }
-//  myLog() << "ImageFactory::writeCachedImage() - dir =" << imgDir_->path() << "; id =" << id_;
+//  myLog() << "ImageFactory::writeCachedImage() - dir =" << imgDir_->dir().path() << "; id =" << id_;
   const bool exists = imgDir_->hasImage(id_);
   // only write if it doesn't exist
   bool success = (!force_ && exists);
@@ -345,28 +355,28 @@ bool ImageFactory::writeCachedImage(const QString& id_, ImageDirectory* imgDir_,
 }
 
 const Tellico::Data::Image& ImageFactory::imageById(const QString& id_) {
-  Q_ASSERT(factory && "ImageFactory is not initialized!");
+  Q_ASSERT_X(factory, "ImageFactory::imageById", "ImageFactory is not initialized!");
   if(id_.isEmpty() || !factory || factory->d->nullImages.contains(id_)) {
     return Data::Image::null;
   }
-//  myLog() << "imageById" << id_;
+//  myLog() << "Calling imageById:" << id_;
 
   // can't think of a better place to regularly check for images to release
   // but don't release image that just got asked for
   s_imagesToRelease.remove(id_);
   factory->d->releaseImagesTimer.start(5000);
 
- // first check the cache, used for images that are in the data file, or are only temporary
- // then the dict, used for images downloaded, but not yet saved anywhere
+  // first check the cache, used for images that are in the data file, or are only temporary
+  // then the dict, used for images downloaded, but not yet saved anywhere
   Data::Image* img = factory->d->imageCache.object(id_);
   if(img) {
-//    myLog() << "found in cache";
+//    myLog() << "...found in cache";
     return *img;
   }
 
   img = factory->d->imageDict.value(id_);
   if(img) {
-//    myLog() << "found in dict";
+//    myLog() << "...found in dict";
     return *img;
   }
 
@@ -377,6 +387,7 @@ const Tellico::Data::Image& ImageFactory::imageById(const QString& id_) {
   const QUrl imageUrl(id_);
   if((s_imageInfoMap.contains(id_) && s_imageInfoMap[id_].linkOnly) || !imageUrl.isRelative()) {
     if(imageUrl.isValid()) {
+//      myLog() << "...adding image by url:" << id_;
       return factory->addImageImpl(imageUrl, true, QUrl(), true);
     }
   }
@@ -387,7 +398,7 @@ const Tellico::Data::Image& ImageFactory::imageById(const QString& id_) {
   if(factory->d->tempImageDir.hasImage(id_)) {
     const Data::Image& img2 = factory->addCachedImageImpl(id_, TempDir);
     if(!img2.isNull()) {
-//      myLog() << "found in tmp dir";
+//      myLog() << "...found in temp dir";
       return img2;
     }
   }
@@ -487,17 +498,25 @@ const Tellico::Data::Image& ImageFactory::imageById(const QString& id_) {
   return Data::Image::null;
 }
 
-bool ImageFactory::hasLocalImage(const QString& id_) {
-  Q_ASSERT(factory && "ImageFactory is not initialized!");
+bool ImageFactory::hasImageInDir(const QString& id_) {
+  Q_ASSERT_X(factory, "ImageFactory::hasImageInDir", "ImageFactory is not initialized!");
   if(id_.isEmpty() || !factory) {
     return false;
   }
 
-  const bool inConfigLocation = (Config::imageLocation() == Config::ImagesInLocalDir &&
-                                 factory->d->localImageDir.hasImage(id_)) ||
-                                (Config::imageLocation() == Config::ImagesInAppDir &&
-                                 factory->d->dataImageDir.hasImage(id_));
-  return inConfigLocation ||
+  return (Config::imageLocation() == Config::ImagesInLocalDir &&
+          factory->d->localImageDir.hasImage(id_)) ||
+         (Config::imageLocation() == Config::ImagesInAppDir &&
+          factory->d->dataImageDir.hasImage(id_));
+}
+
+bool ImageFactory::hasImageInDirOrMemory(const QString& id_) {
+  Q_ASSERT_X(factory, "ImageFactory::hasImageInDirOrMemory", "ImageFactory is not initialized!");
+  if(id_.isEmpty() || !factory) {
+    return false;
+  }
+
+  return hasImageInDir(id_) ||
          factory->d->imageCache.contains(id_) ||
          factory->d->imageDict.contains(id_) ||
          factory->d->tempImageDir.hasImage(id_) ||
@@ -507,18 +526,16 @@ bool ImageFactory::hasLocalImage(const QString& id_) {
 }
 
 void ImageFactory::requestImageById(const QString& id_) {
-  Q_ASSERT(factory && "ImageFactory is not initialized!");
-  if(hasLocalImage(id_)) {
+  Q_ASSERT_X(factory, "ImageFactory::requestImageById()", "ImageFactory is not initialized!");
+  if(hasImageInDirOrMemory(id_)) {
     QTimer::singleShot(0, factory, [id_] () {
       auto img = factory->addCachedImageImpl(id_, cacheDir());
-      if(!img.isNull()) {
-        Q_EMIT factory->imageAvailable(id_);
-      }
+      Q_EMIT factory->imageRequestFinished(id_, !img.isNull());
     });
     return;
   }
   if(factory->d->nullImages.contains(id_)) {
-    // don't emit anything
+    Q_EMIT factory->imageRequestFinished(id_, false);
     return;
   }
   const QUrl u(id_);
@@ -529,9 +546,11 @@ void ImageFactory::requestImageById(const QString& id_) {
     if(u.isValid()) {
       factory->requestImageByUrlImpl(u, true /* quiet */, QUrl() /* referrer */, linkOnly);
       if(!linkOnly) {
-        myDebug() << "Loading an image url that is not link only. The image id will get updated.";
+        myDebug() << "Loading an image url that is not link-only. The image id will get updated.";
+        myDebug() << "Existing id:" << id_;
       }
     }
+    // imageRequestFinished will be emitted by requestImageByUrlImpl ImageJob
     return;
   }
   // real fallback, just as ::imageById() checks, look in fall back directories, just in case
@@ -547,9 +566,7 @@ void ImageFactory::requestImageById(const QString& id_) {
   if(realImageDir > -1) {
     QTimer::singleShot(0, factory, [id_, realImageDir] () {
       auto img = factory->addCachedImageImpl(id_, Tellico::ImageFactory::CacheDir(realImageDir));
-      if(!img.isNull()) {
-        Q_EMIT factory->imageAvailable(id_);
-      }
+      Q_EMIT factory->imageRequestFinished(id_, !img.isNull());
     });
     return;
   }
@@ -588,15 +605,20 @@ bool ImageFactory::validImage(const QString& id_) {
   return s_imageInfoMap.contains(id_) || factory->hasImageInMemory(id_) || !imageById(id_).isNull();
 }
 
-QPixmap ImageFactory::pixmap(const QString& id_, int width_, int height_) {
+QPixmap ImageFactory::cachedPixmap(const QString& id_, int width_, int height_) {
   if(id_.isEmpty()) {
     return QPixmap();
   }
 
-  const QString key = id_ + QLatin1Char('|') + QString::number(width_) + QLatin1Char('|') + QString::number(height_);
+  const QString key = cacheKey(id_, width_, height_);
   QPixmap* pix = factory->d->pixmapCache.object(key);
-  if(pix) {
-    return *pix;
+  return pix ? *pix : QPixmap();
+}
+
+QPixmap ImageFactory::pixmap(const QString& id_, int width_, int height_) {
+  QPixmap cPix = cachedPixmap(id_, width_, height_);
+  if(!cPix.isNull()) {
+    return cPix;
   }
 
   const Data::Image& img = imageById(id_);
@@ -604,6 +626,7 @@ QPixmap ImageFactory::pixmap(const QString& id_, int width_, int height_) {
     return QPixmap();
   }
 
+  QPixmap* pix;
   if(width_ > 0 && height_ > 0) {
     pix = new QPixmap(img.convertToPixmap(width_, height_));
   } else {
@@ -611,9 +634,10 @@ QPixmap ImageFactory::pixmap(const QString& id_, int width_, int height_) {
   }
 
   QPixmap pix2(*pix); // retain a copy of pix in case it doesn't go into the cache
+  const QString key = cacheKey(id_, width_, height_);
   // pixmap size is w x h x d, divided by 8 bits
   const int size = (pix->width()*pix->height()*pix->depth()/8);
-  if(!factory->d->pixmapCache.insert(key, pix, pix->width()*pix->height()*pix->depth()/8)) {
+  if(!factory->d->pixmapCache.insert(key, pix, size)) {
     // at this point, pix might be deleted
     myWarning() << "can't save in cache: " << id_;
     myWarning() << "### Current pixmap size is " << size;
@@ -650,47 +674,14 @@ void ImageFactory::clean(bool purgeTempDirectory_) {
   }
 }
 
-void ImageFactory::createStyleImages(int collectionType_, const Tellico::StyleOptions& opt_) {
-  const QColor& baseColor = opt_.baseColor.isValid()
-                          ? opt_.baseColor
-                          : Config::templateBaseColor(collectionType_);
-  const QColor& highColor = opt_.highlightedBaseColor.isValid()
-                          ? opt_.highlightedBaseColor
-                          : Config::templateHighlightedBaseColor(collectionType_);
-
-  const QString bgname(QStringLiteral("gradient_bg.png"));
-  const QColor& bgc1 = KColorUtils::mix(baseColor, highColor, 0.3);
-  QImage bgImage = Tellico::gradient(QSize(600, 1), bgc1, baseColor,
-                                     Tellico::PipeCrossGradient);
-  bgImage = bgImage.transformed(QTransform().rotate(90));
-
-  const QString hdrname(QStringLiteral("gradient_header.png"));
-  const QColor& bgc2 = KColorUtils::mix(baseColor, highColor, 0.5);
-  QImage hdrImage = Tellico::unbalancedGradient(QSize(1, 10), highColor, bgc2,
-                                                Tellico::VerticalGradient, 100, -100);
-
-  if(opt_.imgDir.isEmpty()) {
-    ImageFactory::removeImage(bgname, true /*delete */);
-    factory->addImageImpl(Data::Image::byteArray(bgImage, "PNG"), QStringLiteral("PNG"), bgname);
-    ImageFactory::writeCachedImage(bgname, cacheDir(), true /*force*/);
-
-    ImageFactory::removeImage(hdrname, true /*delete */);
-    factory->addImageImpl(Data::Image::byteArray(hdrImage, "PNG"), QStringLiteral("PNG"), hdrname);
-    ImageFactory::writeCachedImage(hdrname, cacheDir(), true /*force*/);
-  } else {
-    bgImage.save(opt_.imgDir + bgname, "PNG");
-    hdrImage.save(opt_.imgDir + hdrname, "PNG");
-  }
-}
-
 void ImageFactory::removeImage(const QString& id_, bool deleteImage_) {
-  myLog() << "Removing image from cache:" << id_;
+//  myLog() << "Removing image from cache:" << id_;
   // be careful using this
   delete factory->d->imageDict.take(id_);
   factory->d->imageCache.remove(id_);
 
   if(deleteImage_) {
-    myLog() << "Deleting image:" << id_;
+//    myLog() << "Deleting image:" << id_;
     // remove from everywhere
     factory->d->dataImageDir.removeImage(id_);
     factory->d->localImageDir.removeImage(id_);
@@ -726,7 +717,7 @@ void ImageFactory::releaseImages() {
   }
 
   myLog() << "Releasing" << s_imagesToRelease.count() << "images from internal memory";
-  foreach(const QString& id, s_imagesToRelease) {
+  for(const QString& id : std::as_const(s_imagesToRelease)) {
     if(!d->imageDict.contains(id)) {
       continue;
     }
@@ -740,7 +731,7 @@ void ImageFactory::releaseImages() {
 }
 
 void ImageFactory::emitImageMismatch() {
-  emit imageLocationMismatch();
+  Q_EMIT imageLocationMismatch();
 }
 
 QUrl ImageFactory::localDirectory(const QUrl& url_) {
@@ -761,18 +752,19 @@ QUrl ImageFactory::localDirectory(const QUrl& url_) {
 }
 
 void ImageFactory::setLocalDirectory(const QUrl& url_) {
-  Q_ASSERT(factory && "ImageFactory is not initialized!");
+  Q_ASSERT_X(factory, "ImageFactory::setLocalDirectory", "ImageFactory is not initialized!");
   const auto localDirName = localDirectory(url_);
   if(localDirName.isEmpty()) {
-    myDebug() << "Trying to set an empty local directory";
+    myLog() << "Clearing the local directory name";
+    factory->d->localImageDir.reset();
   } else {
-    myLog() << "Setting local directory to" << localDirName.toDisplayString(QUrl::PreferLocalFile);
+    myLog() << "Setting local image dir:" << localDirName.toDisplayString(QUrl::PreferLocalFile);
     factory->d->localImageDir.setDirectory(localDirName);
   }
 }
 
 void ImageFactory::setZipArchive(std::unique_ptr<KZip> zip_) {
-  Q_ASSERT(factory && "ImageFactory is not initialized!");
+  Q_ASSERT_X(factory, "ImageFactory::setZipArchive()", "ImageFactory is not initialized!");
   if(!zip_) {
     return;
   }
@@ -788,16 +780,22 @@ void ImageFactory::slotImageJobResult(KJob* job_) {
   }
   const Data::Image& img = imageJob->image();
   if(img.isNull()) {
-    myDebug() << "Null image for" << imageJob->url().url(QUrl::PreferLocalFile);
+    myDebug() << "Null image returned for" << imageJob->url().url(QUrl::PreferLocalFile);
     d->nullImages.add(imageJob->url().url());
-    // don't emit anything
+    Q_EMIT factory->imageRequestFinished(imageJob->url().url(), false);
     return;
   }
 
   // hold the image in memory since it probably isn't written locally to disk yet
-  if(!d->imageDict.contains(img.id())) {
-    d->imageDict.insert(img.id(), new Data::Image(img));
-    s_imageInfoMap.insert(img.id(), Data::ImageInfo(img));
+  // unless it's a local link only
+  bool putInDict = true;
+  if(imageJob->linkOnly() && imageJob->url().isLocalFile()) {
+    putInDict = !tryCacheInsert(new Data::Image(img), d->imageCache);
   }
-  emit factory->imageAvailable(img.id());
+  if(putInDict && !d->imageDict.contains(img.id())) {
+    d->imageDict.insert(img.id(), new Data::Image(img));
+  }
+  s_imageInfoMap.insert(img.id(), Data::ImageInfo(img));
+  s_imagesToRelease.add(img.id());
+  Q_EMIT factory->imageRequestFinished(img.id(), true);
 }

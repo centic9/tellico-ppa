@@ -82,6 +82,7 @@ public:
     virtual QString preferredName() const override;
   private:
      GUI::ComboBox* m_imageCombo;
+     GUI::ComboBox* m_countryCombo;
      bool m_multiDiscTracks;
   };
   friend class ConfigWidget;
@@ -96,9 +97,9 @@ private Q_SLOTS:
 private:
   virtual void search() override;
   virtual FetchRequest updateRequest(Data::EntryPtr entry) override;
-  void populateEntry(Data::EntryPtr entry, const QVariantMap& resultMap);
+  void populateEntry(Data::EntryPtr entry, const QJsonObject& obj);
   void populateEpisodes(Data::EntryPtr entry);
-  void readTrackInfo(const QVariantMap& resultMap);
+  void readTrackInfo(const QJsonObject& resultMap);
 
   bool m_started;
 
@@ -116,6 +117,8 @@ private:
     LargeImage=2, // large is 600x600
   };
   ImageSize m_imageSize;
+
+  QString m_country;
 };
 
   } // end namespace

@@ -33,9 +33,7 @@
 #include "../images/image.h"
 #include "../images/imageinfo.h"
 #include "../core/filehandler.h"
-#include "../document.h"
 #include "../fieldformat.h"
-#include "../models/entrysortmodel.h"
 #include "../models/modelmanager.h"
 #include "../models/modeliterator.h"
 #include "../models/models.h"
@@ -51,17 +49,21 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <utility>
 
 using namespace Tellico;
 using Tellico::Export::TellicoXMLExporter;
 
-TellicoXMLExporter::TellicoXMLExporter(Tellico::Data::CollPtr coll) : Exporter(coll),
-      m_includeImages(false), m_includeGroups(false), m_widget(nullptr), m_checkIncludeImages(nullptr) {
+TellicoXMLExporter::TellicoXMLExporter(Tellico::Data::CollPtr coll_, const QUrl& baseUrl_)
+  : Exporter(coll_, baseUrl_),
+    m_includeImages(false),
+    m_includeGroups(false),
+    m_widget(nullptr),
+    m_checkIncludeImages(nullptr) {
   setOptions(options() | Export::ExportImages | Export::ExportImageSize); // not included by default
 }
 
-TellicoXMLExporter::~TellicoXMLExporter() {
-}
+TellicoXMLExporter::~TellicoXMLExporter() = default;
 
 QString TellicoXMLExporter::formatString() const {
   return QStringLiteral("XML");
@@ -69,6 +71,10 @@ QString TellicoXMLExporter::formatString() const {
 
 QString TellicoXMLExporter::fileFilter() const {
   return i18n("XML Files") + QLatin1String(" (*.xml)") + QLatin1String(";;") + i18n("All Files") + QLatin1String(" (*)");
+}
+
+QString TellicoXMLExporter::defaultFileExtension() const {
+  return QStringLiteral(".xml");
 }
 
 bool TellicoXMLExporter::exec() {
@@ -83,6 +89,10 @@ bool TellicoXMLExporter::exec() {
 
 QString TellicoXMLExporter::text() const {
   return exportXML().toString();
+}
+
+void TellicoXMLExporter::setEntryComparator(EntryComparator comparator_) {
+  m_entryComparator = std::move(comparator_);
 }
 
 QDomDocument TellicoXMLExporter::exportXML() const {
@@ -113,7 +123,7 @@ QDomDocument TellicoXMLExporter::exportXML() const {
   if(options() & Export::ExportUTF8) {
     encodeStr += QLatin1String("UTF-8");
   } else {
-    encodeStr = QLatin1String(Tellico::localeEncodingName());
+    encodeStr += QLatin1String(Tellico::localeEncodingName());
   }
   encodeStr += QLatin1Char('"');
 
@@ -174,7 +184,11 @@ void TellicoXMLExporter::exportCollectionXML(QDomDocument& dom_, QDomElement& pa
     }
   }
 
-  foreach(Data::EntryPtr entry, entries()) {
+  auto exportEntries = entries();
+  if(m_entryComparator) {
+    std::stable_sort(exportEntries.begin(), exportEntries.end(), m_entryComparator);
+  }
+  for(const auto& entry : std::as_const(exportEntries)) {
     exportEntryXML(dom_, collElem, entry, format_);
   }
 
@@ -329,11 +343,7 @@ void TellicoXMLExporter::exportEntryXML(QDomDocument& dom_, QDomElement& parent_
       if(fIt->type() == Data::Field::Date) {
         // as of Tellico in KF5 (3.0), just forget about the calendar attribute for the moment, always use gregorian
         fieldElem.setAttribute(QStringLiteral("calendar"), QStringLiteral("gregorian"));
-#if (QT_VERSION < QT_VERSION_CHECK(5, 14, 0))
-        QStringList s = fieldValue.split(QLatin1Char('-'), QString::KeepEmptyParts);
-#else
         QStringList s = fieldValue.split(QLatin1Char('-'), Qt::KeepEmptyParts);
-#endif
         if(s.count() > 0 && !s[0].isEmpty()) {
           QDomElement e = dom_.createElement(QStringLiteral("year"));
           fieldElem.appendChild(e);
@@ -352,7 +362,11 @@ void TellicoXMLExporter::exportEntryXML(QDomDocument& dom_, QDomElement& parent_
       } else if(fIt->type() == Data::Field::URL &&
                 fIt->property(QStringLiteral("relative")) == QLatin1String("true")) {
         // if a relative URL and url() is not empty, change the value!
-        QUrl old_url = Data::Document::self()->URL().resolved(QUrl(fieldValue));
+        Q_ASSERT(!baseUrl().isEmpty());
+        if(baseUrl().isEmpty()) {
+          myLog() << "Trying to calculate relative url without base:" << fIt->name() << fieldValue;
+        }
+        QUrl old_url = baseUrl().resolved(QUrl(fieldValue));
         if(options() & Export::ExportAbsoluteLinks) {
           fieldElem.appendChild(dom_.createTextNode(old_url.url()));
         } else if(!url().isEmpty()) {
@@ -427,19 +441,27 @@ void TellicoXMLExporter::exportImageXML(QDomDocument& dom_, QDomElement& parent_
 }
 
 void TellicoXMLExporter::exportGroupXML(QDomDocument& dom_, QDomElement& parent_) const {
-  Data::EntryList vec = entries();
+  const Data::EntryList vec = entries();
   bool exportAll = collection()->entries().count() == vec.count();
   // iterate over each group, which are the first children
-  for(ModelIterator gIt(ModelManager::self()->groupModel()); gIt.group(); ++gIt) {
+  auto groupModel = ModelManager::self()->groupModel();
+  if(!groupModel) {
+    myDebug() << "No group model available to use for exporting XML";
+    return;
+  }
+  for(ModelIterator gIt(groupModel); gIt.group(); ++gIt) {
     if(gIt.group()->isEmpty()) {
       continue;
     }
     QDomElement groupElem = dom_.createElement(QStringLiteral("group"));
     groupElem.setAttribute(QStringLiteral("title"), gIt.group()->groupName());
+    Data::EntryList sorted = *gIt.group();
+    if(m_entryComparator) {
+      std::stable_sort(sorted.begin(), sorted.end(), m_entryComparator);
+    }
     // now iterate over all entry items in the group
-    Data::EntryList sorted = sortEntries(*gIt.group());
-    foreach(Data::EntryPtr eIt, sorted) {
-      if(!exportAll && vec.indexOf(eIt) == -1) {
+    for(const auto& eIt : std::as_const(sorted)) {
+      if(!exportAll && !vec.contains(eIt)) {
         continue;
       }
       QDomElement entryRefElem = dom_.createElement(QStringLiteral("entryRef"));
@@ -563,46 +585,6 @@ void TellicoXMLExporter::saveOptions(KSharedConfigPtr config_) {
 
   KConfigGroup group(config_, QStringLiteral("ExportOptions - %1").arg(formatString()));
   group.writeEntry("Include Images", m_includeImages);
-}
-
-Tellico::Data::EntryList TellicoXMLExporter::sortEntries(const Data::EntryList& entries_) const {
-  Data::EntryList sorted = entries_;
-
-  EntrySortModel* model = static_cast<EntrySortModel*>(ModelManager::self()->entryModel());
-  // have to go in reverse for sorting
-  Data::FieldList fields;
-  Data::FieldPtr field;
-  if(model->tertiarySortColumn() > -1) {
-    field = model->headerData(model->tertiarySortColumn(), Qt::Horizontal, FieldPtrRole).value<Data::FieldPtr>();
-    if(field) {
-      fields << field;
-    } else {
-      myDebug() << "no field for tertiary sort column" << model->tertiarySortColumn();
-    }
-  }
-  if(model->secondarySortColumn() > -1) {
-    field = model->headerData(model->secondarySortColumn(), Qt::Horizontal, FieldPtrRole).value<Data::FieldPtr>();
-    if(field) {
-      fields << field;
-    } else {
-      myDebug() << "no field for secondary sort column" << model->secondarySortColumn();
-    }
-  }
-  if(model->sortColumn() > -1) {
-    field = model->headerData(model->sortColumn(), Qt::Horizontal, FieldPtrRole).value<Data::FieldPtr>();
-    if(field) {
-      fields << field;
-    } else {
-      myDebug() << "no field for primary sort column" << model->sortColumn();
-    }
-  }
-
-  // now sort
-  foreach(Data::FieldPtr field, fields) {
-    std::sort(sorted.begin(), sorted.end(), Data::EntryCmp(field->name()));
-  }
-
-  return sorted;
 }
 
 bool TellicoXMLExporter::version12Needed() const {

@@ -184,10 +184,8 @@
 >store.kde.org</ulink
 > facendo clic sul pulsante <guilabel
 >Scarica</guilabel
->. Ogni modello installato dall'utente può anche essere cancellato. I modelli d'immissione vengono salvati nella cartella <filename class="directory "
->$<envar
->KDEHOME</envar
->/share/apps/tellico/entry-templates/</filename
+>. Ogni modello installato dall'utente può anche essere cancellato. I modelli d'immissione vengono salvati nella cartella <filename class="directory"
+>~/.local/share/tellico/entry-templates/</filename
 >. </para>
 
 <para
@@ -296,6 +294,12 @@
 ><simpara
 ><link linkend="musicbrainz"
 >MusicBrainz.org</link
+>,</simpara
+></listitem>
+<listitem
+><simpara
+><link linkend="itunes"
+>iTunes</link
 >,</simpara
 ></listitem>
 <!-- video games -->
@@ -467,11 +471,28 @@
 >Server SRU</title>
 
 <para
->SRU è un acronimo per <ulink url="http://www.loc.gov/standards/sru/"
+><acronym
+>SRU</acronym
+> è un acronimo per <ulink url="http://www.loc.gov/standards/sru/"
 >Search/Retrieve via URL</ulink
 > ed è un protocollo standard per ricerche via internet. Alcune biblioteche usano questo protocollo per fornire l'accesso ai propri cataloghi, tra queste la <ulink url="http://www.loc.gov/z3950/lcserver.html#oppr"
 >Biblioteca del Congresso statunitense</ulink
 > è probabilmente la più nota. </para>
+
+<para
+>È possibile aggiungere dei campi personalizzati per modificare l'interazione di Tellico con il server SRU. Per sovrascrivere particolari protocolli di interrogazione, utilizza il prefisso x-tellico e il nome del campo desiderato. Ad esempio, per eseguire un'interrogazione ISBN utilizzando lo schema bib invece dello schema bath, imposta <userinput
+>x-tellico-isbn</userinput
+>=<userinput
+>bib.isbn</userinput
+>. &tellico; puoi anche effettuare la richiesta SRU tramite il metodo POST, se <userinput
+>x-tellico-method</userinput
+>=<userinput
+>POST</userinput
+>. Per sovrascrivere lo schema di registrazione, aggiungi un'impostazione di campo personalizzata <userinput
+>recordSchema</userinput
+>=<userinput
+>unimarcXchange</userinput
+>. </para>
 
 <screenshot>
 <mediaobject>
@@ -640,6 +661,15 @@
 ><ulink url="http://musicbrainz.org"
 >MusicBrainz.org</ulink
 > è un metadatabase musicale comunitario che tenta di creare un sito di informazione completa sulla musica. </para>
+</sect3>
+
+<sect3 id="itunes">
+  <title
+>Ricerca iTunes</title>
+  <para
+>La <ulink url="https://performance-partners.apple.com/search-api"
+>ricerca iTunes</ulink
+> fornisce informazioni sui contenuti nell'iTunes Store e nell'Apple Books Store. Puoi ricercare molti contenuti, inclusi libri, film, podcast, musica, video musicali, audiobook, e spettacoli televisivi. </para>
 </sect3>
 
 </sect2>

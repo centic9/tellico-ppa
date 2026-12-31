@@ -44,8 +44,11 @@ private Q_SLOTS:
   void testCoverArt();
   void testSoundtrack();
   void testBarcode();
+  void testCatno();
+  void testMbid();
   void testMultiDisc();
   void testMultiDiscOldWay();
+  void testUpdate();
 
 private:
   QHash<QString, QString> m_fieldValues;

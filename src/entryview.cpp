@@ -25,18 +25,18 @@
 #include "entryview.h"
 #include "entry.h"
 #include "field.h"
+#include "collection.h"
+#include "document.h"
 #include "translators/xslthandler.h"
 #include "translators/tellicoxmlexporter.h"
-#include "collection.h"
 #include "images/imagefactory.h"
 #include "images/imageinfo.h"
-#include "tellico_kernel.h"
+#include "images/image.h"
+#include "images/image_utils.h"
 #include "utils/tellico_utils.h"
 #include "utils/datafileregistry.h"
-#include "config/tellico_config.h"
-#include "gui/drophandler.h"
 #include "utils/cursorsaver.h"
-#include "document.h"
+#include "config/tellico_config.h"
 #include "tellico_debug.h"
 
 #include <KMessageBox>
@@ -53,58 +53,15 @@
 #include <QApplication>
 #include <QDesktopServices>
 #include <QMenu>
+#include <QContextMenuEvent>
 
-#ifdef USE_KHTML
-#include <dom/dom_element.h>
-#else
 #include <QWebEnginePage>
 #include <QWebEngineSettings>
 #include <QPrinter>
 #include <QPrinterInfo>
 #include <QPrintDialog>
 #include <QEventLoop>
-#endif
 
-using Tellico::EntryView;
-
-#ifdef USE_KHTML
-using Tellico::EntryViewWidget;
-
-EntryViewWidget::EntryViewWidget(EntryView* part, QWidget* parent)
-    : KHTMLView(part, parent) {}
-
-// for the life of me, I could not figure out how to call the actual
-// KHTMLPartBrowserExtension::copy() slot, so this will have to do
-void EntryViewWidget::copy() {
-  QApplication::clipboard()->setText(part()->selectedText(), QClipboard::Clipboard);
-}
-
-void EntryViewWidget::changeEvent(QEvent* event_) {
-  // this will delete and reread the default colors, assuming they changed
-  if(event_->type() == QEvent::PaletteChange ||
-     event_->type() == QEvent::FontChange ||
-     event_->type() == QEvent::ApplicationFontChange) {
-    static_cast<EntryView*>(part())->resetView();
-  }
-  KHTMLView::changeEvent(event_);
-}
-
-EntryView::EntryView(QWidget* parent_) : KHTMLPart(new EntryViewWidget(this, parent_), parent_),
-    m_handler(nullptr), m_tempFile(nullptr), m_useGradientImages(true), m_checkCommonFile(true) {
-  setJScriptEnabled(false);
-  setJavaEnabled(false);
-  setMetaRefreshEnabled(false);
-  setPluginsEnabled(false);
-  clear(); // needed for initial layout
-
-  view()->setAcceptDrops(true);
-  DropHandler* drophandler = new DropHandler(this);
-  view()->installEventFilter(drophandler);
-
-  connect(browserExtension(), &KParts::BrowserExtension::openUrlRequestDelayed,
-          this, &EntryView::slotOpenURL);
-}
-#else
 using Tellico::EntryViewPage;
 
 EntryViewPage::EntryViewPage(QWidget* parent)
@@ -126,7 +83,7 @@ bool EntryViewPage::acceptNavigationRequest(const QUrl& url_, QWebEnginePage::Na
 
   if(url_.scheme() == QLatin1String("tc")) {
     // handle this internally
-    emit signalTellicoAction(url_);
+    Q_EMIT signalTellicoAction(url_);
     return false;
   }
 
@@ -154,31 +111,27 @@ QWebEnginePage* EntryViewPage::createWindow(QWebEnginePage::WebWindowType type_)
 }
 
 void EntryViewPage::openExternalLink(const QUrl& url_) {
-  const QUrl finalUrl = Kernel::self()->URL().resolved(url_);
+  const QUrl finalUrl = Data::Document::self()->URL().resolved(url_);
   QDesktopServices::openUrl(finalUrl);
 }
 
-EntryView::EntryView(QWidget* parent_) : QWebEngineView(parent_),
-    m_handler(nullptr), m_tempFile(nullptr), m_useGradientImages(true), m_checkCommonFile(true) {
+using Tellico::EntryView;
+
+EntryView::EntryView(QWidget* parent_) : QWebEngineView(parent_)
+    , m_handler(nullptr)
+    , m_tempFile(nullptr)
+    , m_checkCommonFile(true) {
   auto page = new EntryViewPage(this);
   setPage(page);
   if(m_printer.resolution() < 300) {
     m_printer.setResolution(300);
   }
 
-  connect(this, &QWebEngineView::loadFinished, this, [](bool b) {
-    if(!b) myDebug() << "EntryView - failed to load view";
-  });
   connect(page, &EntryViewPage::signalTellicoAction,
           this, &EntryView::signalTellicoAction);
 
-  setAcceptDrops(true);
-  auto drophandler = new DropHandler(this);
-  installEventFilter(drophandler);
-
   clear(); // needed for initial layout
 }
-#endif
 
 EntryView::~EntryView() {
   delete m_handler;
@@ -191,14 +144,6 @@ void EntryView::clear() {
   m_entry = nullptr;
 
   // just clear the view
-#ifdef USE_KHTML
-  begin();
-  if(!m_textToShow.isEmpty()) {
-    write(m_textToShow);
-  }
-  end();
-  view()->layout(); // I need this because some of the margins and widths may get messed up
-#else
   setUrl(QUrl());
   if(!m_textToShow.isEmpty()) {
     // the welcome page references local images, which won't load when passing HTML directly
@@ -207,7 +152,6 @@ void EntryView::clear() {
     // passing "disable-web-security" to QApplication is another option
     page()->setHtml(m_textToShow, QUrl(QStringLiteral("file://")));
   }
-#endif
 }
 
 void EntryView::showEntries(Tellico::Data::EntryList entries_) {
@@ -217,7 +161,7 @@ void EntryView::showEntries(Tellico::Data::EntryList entries_) {
 }
 
 void EntryView::showEntry(Tellico::Data::EntryPtr entry_) {
-  if(!entry_) {
+  if(!entry_ || !entry_->collection()) {
     clear();
     return;
   }
@@ -231,17 +175,9 @@ void EntryView::showEntry(Tellico::Data::EntryPtr entry_) {
     return;
   }
 
-  // check if the gradient images need to be written again which might be the case if the collection is different
-  // and using local directories for storage
-  if(entry_ && (!m_entry || m_entry->collection() != entry_->collection()) &&
-     ImageFactory::cacheDir() == ImageFactory::LocalDir) {
-    // use entry_ instead of m_entry since that's the new entry to show
-    ImageFactory::createStyleImages(entry_->collection()->type());
-  }
-
   m_entry = entry_;
 
-  Export::TellicoXMLExporter exporter(m_entry->collection());
+  Export::TellicoXMLExporter exporter(m_entry->collection(), Data::Document::self()->URL());
   exporter.setEntries(Data::EntryList() << m_entry);
   long opt = exporter.options();
   // verify images for the view
@@ -249,7 +185,7 @@ void EntryView::showEntry(Tellico::Data::EntryPtr entry_) {
   opt |= Export::ExportComplete;
   // use absolute links
   opt |= Export::ExportAbsoluteLinks;
-  // on second thought, don't auto-format everything, just clean it
+  // for Bibtex entries, don't auto-format everything, just clean it
   if(m_entry->collection()->type() == Data::Collection::Bibtex) {
     opt |= Export::ExportClean;
   }
@@ -258,7 +194,7 @@ void EntryView::showEntry(Tellico::Data::EntryPtr entry_) {
 
 //  myDebug() << dom.toString();
 #if 0
-  myWarning() << "turn me off!";
+  myWarning() << "Debug writing for EntryView";
   QFile f1(QLatin1String("/tmp/test.xml"));
   if(f1.open(QIODevice::WriteOnly)) {
     QTextStream t(&f1);
@@ -267,24 +203,32 @@ void EntryView::showEntry(Tellico::Data::EntryPtr entry_) {
   f1.close();
 #endif
 
-  const QString html = m_handler->applyStylesheet(dom.toString());
   // write out image files
+  bool useTempDir = false; // assume everything is already local
+  QStringList imagesToWrite;
   Data::FieldList fields = entry_->collection()->imageFields();
   foreach(Data::FieldPtr field, fields) {
-    QString id = entry_->field(field);
-    if(id.isEmpty()) {
+    const QString id = entry_->field(field);
+    if(id.isEmpty() || ImageFactory::imageInfo(id).linkOnly) {
       continue;
     }
-    // only write out image if it's not linked only
-    if(!ImageFactory::imageInfo(id).linkOnly) {
-      if(Data::Document::self()->allImagesOnDisk()) {
-        ImageFactory::writeCachedImage(id, ImageFactory::cacheDir());
-      } else {
-        ImageFactory::writeCachedImage(id, ImageFactory::TempDir);
-      }
-    }
+    imagesToWrite.append(id);
+    if(!useTempDir && ImageFactory::hasImageInDir(id) == false) useTempDir = true;
+  }
+  if(useTempDir) {
+    m_handler->addStringParam("imgdir", ImageFactory::tempDir().toEncoded());
+  } else {
+    m_handler->addStringParam("imgdir", ImageFactory::imageDir().toEncoded());
+  }
+  for(const auto& id : imagesToWrite) {
+    ImageFactory::writeCachedImage(id,
+                                   useTempDir ?
+                                     ImageFactory::TempDir :
+                                     ImageFactory::cacheDir());
   }
 
+  m_handler->addStringParam("title-name", m_entry->collection()->titleField().toUtf8());
+  const QString html = m_handler->applyStylesheet(dom.toString());
 #if 0
   myWarning() << "EntryView::showEntry() - turn me off!";
   QFile f2(QLatin1String("/tmp/test.html"));
@@ -295,49 +239,32 @@ void EntryView::showEntry(Tellico::Data::EntryPtr entry_) {
   f2.close();
 #endif
 
-//  myDebug() << html;
-#ifdef USE_KHTML
-  begin(QUrl::fromLocalFile(m_xsltFile));
-  write(html);
-  end();
-  view()->layout(); // I need this because some of the margins and widths may get messed up
-#else
   // limit is 2 MB after percent encoding, etc., so give some padding
   if(html.size() > 1200000) {
     delete m_tempFile;
     m_tempFile = new QTemporaryFile(QDir::tempPath() + QLatin1String("/tellicoview_XXXXXX") + QLatin1String(".html"));
-    m_tempFile->open();
-    QTextStream ts(m_tempFile);
-#if (QT_VERSION < QT_VERSION_CHECK(6, 0, 0))
-    ts.setCodec("UTF-8");
-#else
-    ts.setEncoding(QStringConverter::Utf8);
-#endif
-    ts << html;
-    // TODO: need to handle relative links
-    page()->load(QUrl::fromLocalFile(m_tempFile->fileName()));
+    if(m_tempFile->open()) {
+      QTextStream ts(m_tempFile);
+      ts.setEncoding(QStringConverter::Utf8);
+      ts << html;
+      // TODO: need to handle relative links
+      page()->load(QUrl::fromLocalFile(m_tempFile->fileName()));
+    }
   } else {
     // by setting the xslt file as the URL, any images referenced in the xslt "theme" can be found
     // by simply using a relative path in the xslt file
     page()->setHtml(html, QUrl::fromLocalFile(m_xsltFile));
   }
-#endif
 }
 
 void EntryView::showText(const QString& text_) {
   m_textToShow = text_;
-#ifdef USE_KHTML
-  begin();
-  write(text_);
-  end();
-#else
   clear(); // shows the default text
-#endif
 }
 
 void EntryView::setXSLTFile(const QString& file_) {
   if(file_.isEmpty()) {
-    myWarning() << "empty xslt file";
+    myWarning() << "EntryView was given an empty xslt file name";
     return;
   }
   QString oldFile = m_xsltFile;
@@ -348,9 +275,7 @@ void EntryView::setXSLTFile(const QString& file_) {
     const QString templateDir = QStringLiteral("entry-templates/");
     m_xsltFile = DataFileRegistry::self()->locate(templateDir + file_);
     if(m_xsltFile.isEmpty()) {
-      if(!file_.isEmpty()) {
-        myWarning() << "can't locate" << file_;
-      }
+      myWarning() << "Unable to locate" << file_;
       m_xsltFile = DataFileRegistry::self()->locate(templateDir + QLatin1String("Fancy.xsl"));
       if(m_xsltFile.isEmpty()) {
         QString str = QStringLiteral("<qt>");
@@ -358,33 +283,14 @@ void EntryView::setXSLTFile(const QString& file_) {
         str += QLatin1Char(' ');
         str += i18n("Please check your installation.");
         str += QLatin1String("</qt>");
-#ifdef USE_KHTML
-        KMessageBox::error(view(), str);
-#else
         KMessageBox::error(this, str);
-#endif
         clear();
         return;
       }
     }
   }
 
-  const int type = m_entry ? m_entry->collection()->type() : Kernel::self()->collectionType();
-
-  // we need to know if the colors changed from last time, in case
-  // we need to do that ugly hack to reload the cache
-  bool reloadImages = m_useGradientImages;
-  // if m_useGradientImages is false, then we don't even need to check
-  // if there's no handler, there there's _no way_ to check
-  if(m_handler && reloadImages) {
-    // the only two colors that matter for the gradients are the base color
-    // and highlight base color
-    QByteArray oldBase = m_handler->param("bgcolor");
-    QByteArray oldHigh = m_handler->param("color2");
-    // remember the string params have apostrophes on either side, so we can start search at pos == 1
-    reloadImages = oldBase.indexOf(Config::templateBaseColor(type).name().toLatin1(), 1) == -1
-                || oldHigh.indexOf(Config::templateHighlightedBaseColor(type).name().toLatin1(), 1) == -1;
-  }
+  const int type = m_entry ? m_entry->collection()->type() : Data::Document::self()->collection()->type();
 
   if(!m_handler || m_xsltFile != oldFile) {
     delete m_handler;
@@ -413,70 +319,31 @@ void EntryView::setXSLTFile(const QString& file_) {
   m_handler->addStringParam("color2",   Config::templateHighlightedBaseColor(type).name().toLatin1());
   m_handler->addStringParam("linkcolor",Config::templateLinkColor(type).name().toLatin1());
 
-  if(Data::Document::self()->allImagesOnDisk()) {
-    m_handler->addStringParam("imgdir", ImageFactory::imageDir().toEncoded());
-  } else {
-    m_handler->addStringParam("imgdir", ImageFactory::tempDir().toEncoded());
-  }
+  // imgdir gets set when an entry is shown
   m_handler->addStringParam("datadir", QUrl::fromLocalFile(Tellico::installationDir()).toEncoded());
 
-  // if we don't have to reload the images, then just show the entry and we're done
-  if(reloadImages) {
-    // now, have to recreate images and refresh khtml cache
-    resetColors();
-  } else {
-    showEntry(m_entry);
-  }
+  const QImage bgImage = gradientImage(GradientBackground, type);
+  const QImage headerImage = gradientImage(GradientHeader, type);
+
+  const QString bg = QStringLiteral("'data:image/png;base64,%1'")
+                     .arg(Data::Image::byteArray(bgImage, "PNG").toBase64());
+  const QString hd = QStringLiteral("'data:image/png;base64,%1'")
+                     .arg(Data::Image::byteArray(headerImage, "PNG").toBase64());
+  m_handler->addStringParam("gradient_bg",     bg.toLatin1());
+  m_handler->addStringParam("gradient_header", hd.toLatin1());
+
+  showEntry(m_entry);
 }
 
 void EntryView::copy() {
-#ifndef USE_KHTML
   pageAction(QWebEnginePage::Copy)->trigger();
-#endif
 }
 
 void EntryView::slotRefresh() {
   setXSLTFile(m_xsltFile);
-  showEntry(m_entry);
-#ifdef USE_KHTML
-  view()->repaint();
-#endif
-}
-
-// do some contortions in case the url is relative
-// need to interpret it relative to document URL instead of xslt file
-// the current node under the mouse would be the text node inside
-// the anchor node, so iterate up the parents
-void EntryView::slotOpenURL(const QUrl& url_) {
-#ifdef USE_KHTML
-  if(url_.scheme() == QLatin1String("tc")) {
-    // handle this internally
-    emit signalTellicoAction(url_);
-    return;
-  }
-
-  QUrl u = url_;
-  for(DOM::Node node = nodeUnderMouse(); !node.isNull(); node = node.parentNode()) {
-    if(node.nodeType() == DOM::Node::ELEMENT_NODE && static_cast<DOM::Element>(node).tagName() == "a") {
-      QString href = static_cast<DOM::Element>(node).getAttribute("href").string();
-      if(!href.isEmpty()) {
-        // interpret url relative to document url
-        u = Kernel::self()->URL().resolved(QUrl(href));
-      }
-      break;
-    }
-  }
-  // open the url
-  QDesktopServices::openUrl(u);
-#else
-  Q_UNUSED(url_);
-#endif
 }
 
 void EntryView::changeEvent(QEvent* event_) {
-#ifdef USE_KHTML
-  Q_UNUSED(event_);
-#else
   // this will delete and reread the default colors, assuming they changed
   if(event_->type() == QEvent::PaletteChange ||
      event_->type() == QEvent::FontChange ||
@@ -484,21 +351,13 @@ void EntryView::changeEvent(QEvent* event_) {
     resetView();
   }
   QWebEngineView::changeEvent(event_);
-#endif
 }
 
 void EntryView::slotReloadEntry() {
   // this slot should only be connected in setXSLTFile()
   // must disconnect the signal first, otherwise, get an infinite loop
-#ifdef USE_KHTML
-  void (EntryView::* completed)() = &EntryView::completed;
-  disconnect(this, completed, this, &EntryView::slotReloadEntry);
-  closeUrl(); // this is needed to stop everything, for some reason
-  view()->setUpdatesEnabled(true);
-#else
   disconnect(this, &EntryView::loadFinished, this, &EntryView::slotReloadEntry);
   setUpdatesEnabled(true);
-#endif
 
   if(m_entry) {
     showEntry(m_entry);
@@ -530,6 +389,17 @@ void EntryView::setXSLTOptions(const Tellico::StyleOptions& opt_) {
   m_handler->addStringParam("color2",   opt_.highlightedBaseColor.name().toLatin1());
   m_handler->addStringParam("linkcolor",opt_.linkColor.name().toLatin1());
   m_handler->addStringParam("imgdir",   QFile::encodeName(opt_.imgDir));
+
+  const int collType = m_entry ? m_entry->collection()->type() : Data::Collection::Base;
+  const QImage bgImage = gradientImage(GradientBackground, collType, opt_);
+  const QImage headerImage = gradientImage(GradientHeader, collType, opt_);
+
+  const QString bg = QStringLiteral("'data:image/png;base64,%1'")
+                     .arg(Data::Image::byteArray(bgImage, "PNG").toBase64());
+  const QString hd = QStringLiteral("'data:image/png;base64,%1'")
+                     .arg(Data::Image::byteArray(headerImage, "PNG").toBase64());
+  m_handler->addStringParam("gradient_bg",     bg.toLatin1());
+  m_handler->addStringParam("gradient_header", hd.toLatin1());
 }
 
 void EntryView::resetView() {
@@ -538,64 +408,10 @@ void EntryView::resetView() {
   // Many of the template style parameters use default values. The only way that
   // KConfigSkeleton can be updated is to delete the existing config object, which will then be recreated
   delete Config::self();
-  setXSLTFile(m_xsltFile); // this ends up calling resetColors()
-}
-
-void EntryView::resetColors() {
-  // recreate gradients
-  ImageFactory::createStyleImages(m_entry ? m_entry->collection()->type() : Data::Collection::Base);
-
-  QString dir = m_handler ? QFile::decodeName(m_handler->param("imgdir")) : QString();
-  if(dir.isEmpty()) {
-    dir = Data::Document::self()->allImagesOnDisk() ?
-            ImageFactory::imageDir().url() :
-            ImageFactory::tempDir().url();
-  } else {
-    // it's a string param, so it has quotes on both sides
-    dir = dir.mid(1);
-    dir.truncate(dir.length()-1);
-  }
-
-  delete m_tempFile;
-  m_tempFile = new QTemporaryFile();
-  if(!m_tempFile->open()) {
-    myDebug() << "failed to open temp file";
-    delete m_tempFile;
-    m_tempFile = nullptr;
-    return;
-  }
-
-  // this is a rather bad hack to get around the fact that the image cache is not reloaded when
-  // the gradient files are changed on disk. Setting the URLArgs for write() calls doesn't seem to
-  // work. So force a reload with a temp file, then catch the completed signal and repaint
-  QString s = QStringLiteral("<html><body><img src=\"%1\"><img src=\"%2\"></body></html>")
-                             .arg(dir + QLatin1String("gradient_bg.png"),
-                                  dir + QLatin1String("gradient_header.png"));
-  QTextStream stream(m_tempFile);
-  stream << s;
-  stream.flush();
-
-#ifdef USE_KHTML
-  KParts::OpenUrlArguments args = arguments();
-  args.setReload(true); // tell the cache to reload images
-  setArguments(args);
-
-  view()->setUpdatesEnabled(false);
-  openUrl(QUrl::fromLocalFile(m_tempFile->fileName()));
-  void (EntryView::* completed)() = &EntryView::completed;
-  connect(this, completed, this, &EntryView::slotReloadEntry);
-#else
-  // don't flicker
-  setUpdatesEnabled(false);
-  load(QUrl::fromLocalFile(m_tempFile->fileName()));
-  connect(this, &EntryView::loadFinished, this, &EntryView::slotReloadEntry);
-#endif
+  slotRefresh();
 }
 
 void EntryView::contextMenuEvent(QContextMenuEvent* event_) {
-#ifdef USE_KHTML
-  Q_UNUSED(event_);
-#else
   QMenu menu(this);
   // can't use the KStandardAction for copy since I don't know what the receiver or trigger target is
   QAction* standardCopy = KStandardAction::copy(nullptr, nullptr, &menu);
@@ -608,20 +424,13 @@ void EntryView::contextMenuEvent(QContextMenuEvent* event_) {
   printAction->setShortcut(QKeySequence());
   menu.addAction(printAction);
   menu.exec(event_->globalPos());
-#endif
 }
 
 void EntryView::slotPrint() {
-#ifndef USE_KHTML
   QPointer<QPrintDialog> dialog = new QPrintDialog(&m_printer, this);
   if(dialog->exec() != QDialog::Accepted) {
     return;
   }
   Tellico::GUI::CursorSaver cs(Qt::WaitCursor);
-#if (QT_VERSION < QT_VERSION_CHECK(6, 0, 0))
-  page()->print(&m_printer, [](bool) {});
-#else
   print(&m_printer);
-#endif
-#endif
 }

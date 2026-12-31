@@ -33,7 +33,7 @@
 #include "../images/imagefactory.h"
 #include "../utils/datafileregistry.h"
 
-#include <KConfigGroup>
+#include <KSharedConfig>
 
 #include <QTest>
 
@@ -46,6 +46,11 @@ void BoardGameGeekFetcherTest::initTestCase() {
   Tellico::RegisterCollection<Tellico::Data::BoardGameCollection> registerBoard(Tellico::Data::Collection::BoardGame, "boardgame");
   Tellico::ImageFactory::init();
   Tellico::DataFileRegistry::self()->addDataLocation(QFINDTESTDATA("../../xslt/boardgamegeek2tellico.xsl"));
+
+  auto configFile = QFINDTESTDATA("tellicotest_private.config");
+  if(QFile::exists(configFile)) {
+    m_config = KSharedConfig::openConfig(configFile, KConfig::SimpleConfig)->group(QStringLiteral("BoardGameGeek"));
+  }
 }
 
 void BoardGameGeekFetcherTest::testTitle() {
@@ -53,6 +58,7 @@ void BoardGameGeekFetcherTest::testTitle() {
                                        QStringLiteral("Catan"));
   Tellico::Fetch::Fetcher::Ptr fetcher(new Tellico::Fetch::BoardGameGeekFetcher(this));
   QVERIFY(fetcher->canSearch(request.key()));
+  fetcher->readConfig(m_config);
 
   Tellico::Data::EntryList results = DO_FETCH1(fetcher, request, 1);
 
@@ -60,7 +66,7 @@ void BoardGameGeekFetcherTest::testTitle() {
 
   Tellico::Data::EntryPtr entry = results.at(0);
   QCOMPARE(entry->collection()->type(), Tellico::Data::Collection::BoardGame);
-  QCOMPARE(entry->field(QStringLiteral("title")), QStringLiteral("CATAN"));
+  QCOMPARE(entry->field(QStringLiteral("title")), QStringLiteral("Catan"));
   QCOMPARE(entry->field(QStringLiteral("designer")), QStringLiteral("Klaus Teuber"));
   QCOMPARE(Tellico::FieldFormat::splitValue(entry->field(QStringLiteral("publisher"))).at(0), QStringLiteral("KOSMOS"));
   QCOMPARE(entry->field(QStringLiteral("year")), QStringLiteral("1995"));
@@ -79,6 +85,7 @@ void BoardGameGeekFetcherTest::testKeyword() {
                                        QStringLiteral("The Settlers of Catan"));
   Tellico::Fetch::Fetcher::Ptr fetcher(new Tellico::Fetch::BoardGameGeekFetcher(this));
   QVERIFY(fetcher->canSearch(request.key()));
+  fetcher->readConfig(m_config);
 
   Tellico::Data::EntryList results = DO_FETCH(fetcher, request);
 
@@ -98,12 +105,13 @@ void BoardGameGeekFetcherTest::testUpdate() {
   request.setCollectionType(coll->type());
   QCOMPARE(request.key(), Tellico::Fetch::Raw);
   QCOMPARE(request.value(), QStringLiteral("13"));
+  fetcher.readConfig(m_config);
 
   Tellico::Data::EntryList results = DO_FETCH1(&fetcher, request, 1);
   QCOMPARE(results.size(), 1);
 
   entry = results.at(0);
   QCOMPARE(entry->collection()->type(), Tellico::Data::Collection::BoardGame);
-  QCOMPARE(entry->field(QStringLiteral("title")), QStringLiteral("CATAN"));
+  QCOMPARE(entry->field(QStringLiteral("title")), QStringLiteral("Catan"));
   QCOMPARE(entry->field(QStringLiteral("designer")), QStringLiteral("Klaus Teuber"));
 }

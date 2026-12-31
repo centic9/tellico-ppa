@@ -38,12 +38,16 @@
 <xsl:param name="color1"/> <!-- highlighted text color -->
 <xsl:param name="color2"/> <!-- highlighted background color -->
 <xsl:param name="linkcolor"/> <!-- link color -->
+<xsl:param name="gradient_header"/> <!-- gradient header data url -->
 
 <xsl:param name="collection-file"/> <!-- might have a link to parent collection -->
+<!-- which field is the title -->
+<xsl:param name="title-name" select="'title'"/>
 
 <xsl:key name="fieldsByName" match="tc:field" use="@name"/>
 <xsl:key name="fieldsByCat" match="tc:field" use="@category"/>
 <xsl:key name="imagesById" match="tc:image" use="@id"/>
+<xsl:key name="loansByEntry" match="tc:loan" use="@entryRef"/>
 
 <xsl:variable name="endl">
 <xsl:text>
@@ -91,7 +95,7 @@
    h1 {
         color: <xsl:value-of select="$color1"/>;
         background-color: <xsl:value-of select="$color2"/>;
-        background-image: url(<xsl:value-of select="concat($imgdir, 'gradient_header.png')"/>);
+        background-image: url(<xsl:value-of select="$gradient_header"/>);
         background-repeat: repeat-x;
         font-size: 1.8em;
         text-align: left;
@@ -149,7 +153,7 @@
    }
   </style>
   <title>
-   <xsl:value-of select="tc:collection/tc:entry[1]//tc:title[1]"/>
+   <xsl:value-of select="tc:collection/tc:entry[1]//*[local-name() = $title-name][1]"/>
    <xsl:text>&#xa0;&#8211; </xsl:text>
    <xsl:value-of select="tc:collection/@title"/>
   </title>
@@ -177,7 +181,7 @@
 
 <xsl:template match="tc:entry">
  <xsl:variable name="entry" select="."/>
- <xsl:variable name="titleCat" select="key('fieldsByName','title')/@category"/>
+ <xsl:variable name="titleCat" select="key('fieldsByName',$title-name)/@category"/>
 
  <!-- the top table has images in the left cell and main fields in the right.
       2 images can be on the left -->
@@ -246,7 +250,7 @@
       </xsl:choose>
       <xsl:text>&#xa0;&#8211; </xsl:text>
       <span class="title">
-       <xsl:value-of select=".//tc:title[1]"/>
+       <xsl:value-of select=".//*[local-name() = $title-name][1]"/>
       </span>
 
       <!-- Tellico 0.8 had multiple years in the default video collection -->
@@ -267,7 +271,7 @@
 
     <table width="100%">
      <xsl:for-each select="key('fieldsByCat', $titleCat)">
-      <xsl:if test="@name != 'title'">
+      <xsl:if test="@name != $title-name">
        <tr>
         <th>
          <xsl:value-of select="@title"/>
@@ -289,11 +293,10 @@
 
  <!-- do all the track fields first -->
  <xsl:variable name="artist" select="tc:artists/tc:artist[1]"/>
- <xsl:for-each select="$tracks">
-  <xsl:variable name="fieldName" select="current()/@name"/>
+ <xsl:for-each select="$entry/*[starts-with(local-name(.),'track')]">
   <xsl:call-template name="trackField">
-   <xsl:with-param name="values" select="$entry/*[local-name()=concat($fieldName,'s')]"/>
-   <xsl:with-param name="name" select="$fieldName"/>
+   <xsl:with-param name="values" select="."/>
+   <xsl:with-param name="name" select="local-name(./*[1])"/>
    <xsl:with-param name="artist" select="$artist"/>
   </xsl:call-template>
   <!-- special case for tracks, since they're usually long tables.
@@ -409,6 +412,39 @@
   </table>
  </xsl:if>
  </xsl:for-each>
+
+ <xsl:for-each select="key('loansByEntry', tc:id)">
+  <table width="50%" class="category">
+   <tr class="category">
+    <td colspan="2"><i18n>Loan</i18n></td>
+   </tr>
+   <tr>
+    <th><i18n>Borrower</i18n></th>
+    <td>
+     <xsl:value-of select="../@name"/>
+    </td>
+   </tr>
+   <tr>
+    <th><i18n>Loan Date</i18n></th>
+    <td>
+     <xsl:value-of select="@loanDate"/>
+    </td>
+   </tr>
+   <tr>
+    <th><i18n>Due Date</i18n></th>
+    <td>
+     <xsl:value-of select="@dueDate"/>
+    </td>
+   </tr>
+   <tr>
+    <th><i18n>Note</i18n></th>
+    <td>
+     <xsl:value-of select="."/>
+    </td>
+   </tr>
+  </table>
+ </xsl:for-each>
+
 </xsl:template>
 
 <xsl:template name="trackField">
@@ -501,39 +537,6 @@
     </tr>
    </xsl:if>
   </table>
-
-  <xsl:for-each select="key('loansByEntry', tc:id)">
-   <table width="50%" class="category">
-    <tr class="category">
-     <th colspan="2"><i18n>Loan</i18n></th>
-    </tr>
-    <tr>
-     <th><i18n>Borrower</i18n></th>
-     <td>
-      <xsl:value-of select="../@name"/>
-     </td>
-    </tr>
-    <tr>
-     <th><i18n>Loan Date</i18n></th>
-     <td>
-      <xsl:value-of select="@loanDate"/>
-     </td>
-    </tr>
-    <tr>
-     <th><i18n>Due Date</i18n></th>
-     <td>
-      <xsl:value-of select="@dueDate"/>
-     </td>
-    </tr>
-    <tr>
-     <th><i18n>Note</i18n></th>
-     <td>
-      <xsl:value-of select="."/>
-     </td>
-    </tr>
-  </table>
- </xsl:for-each>
-
 </xsl:template>
 
 </xsl:stylesheet>

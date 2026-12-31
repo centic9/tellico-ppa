@@ -28,14 +28,15 @@
 #include "translators/tellicozipexporter.h"
 #include "translators/tellicoxmlexporter.h"
 #include "collection.h"
-#include "core/filehandler.h"
 #include "borrower.h"
+#include "core/filehandler.h"
 #include "fieldformat.h"
 #include "core/tellico_strings.h"
 #include "images/imagefactory.h"
 #include "images/imagedirectory.h"
 #include "images/image.h"
 #include "images/imageinfo.h"
+#include "utils/string_utils.h"
 #include "utils/stringset.h"
 #include "utils/mergeconflictresolver.h"
 #include "progressmanager.h"
@@ -56,7 +57,6 @@ Document* Document::s_self = nullptr;
 Document::Document() : QObject(), m_coll(nullptr), m_isModified(false),
     m_loadAllImages(false), m_validFile(false), m_importer(nullptr), m_cancelImageWriting(true),
     m_fileFormat(Import::TellicoImporter::Unknown), m_loadImagesTimer(this) {
-  m_allImagesOnDisk = Config::imageLocation() != Config::ImagesInFile;
   m_loadImagesTimer.setSingleShot(true);
   m_loadImagesTimer.setInterval(500);
   connect(&m_loadImagesTimer, &QTimer::timeout, this, &Document::slotLoadAllImages);
@@ -77,13 +77,19 @@ void Document::setURL(const QUrl& url_) {
   if(m_url.fileName() != TC_I18N1(Tellico::untitledFilename)) {
     ImageFactory::setLocalDirectory(m_url);
     EntryComparison::setDocumentUrl(m_url);
+  } else {
+    // important to set the local directory so new temporary images are not saved incorrectly
+    // rather than passing the untitle file name, we want an empty url
+    // per ImageFactory::cacheDir() logic
+    QUrl u;
+    ImageFactory::setLocalDirectory(u);
   }
 }
 
 void Document::setModified(bool modified_) {
   if(modified_ != m_isModified) {
     m_isModified = modified_;
-    emit signalModified(m_isModified);
+    Q_EMIT signalModified(m_isModified);
   }
 }
 
@@ -114,8 +120,8 @@ bool Document::newDocument(int type_) {
   const QUrl url = QUrl::fromLocalFile(TC_I18N1(Tellico::untitledFilename));
   setURL(url);
 
-  emit signalCollectionAdded(m_coll);
-  emit signalCollectionImagesLoaded(m_coll);
+  Q_EMIT signalCollectionAdded(m_coll);
+  Q_EMIT signalCollectionImagesLoaded(m_coll);
 
   setModified(false);
   m_validFile = false;
@@ -153,9 +159,7 @@ bool Document::openDocument(const QUrl& url_) {
   }
   // delayed image loading only works for zip files
   // format is only known AFTER collection() is called
-
   m_fileFormat = m_importer->format();
-  m_allImagesOnDisk = !m_importer->hasImages();
   if(!m_importer->hasImages() || m_fileFormat != Import::TellicoImporter::Zip) {
     m_loadAllImages = true;
   }
@@ -172,7 +176,7 @@ bool Document::openDocument(const QUrl& url_) {
   setURL(url_);
   m_validFile = true;
 
-  emit signalCollectionAdded(m_coll);
+  Q_EMIT signalCollectionAdded(m_coll);
 
   // m_importer might have been deleted?
   setModified(m_importer && m_importer->modifiedOriginal());
@@ -183,7 +187,7 @@ bool Document::openDocument(const QUrl& url_) {
     m_cancelImageWriting = false;
     m_loadImagesTimer.start();
   } else {
-    emit signalCollectionImagesLoaded(m_coll);
+    Q_EMIT signalCollectionImagesLoaded(m_coll);
     if(m_importer) {
       m_importer->deleteLater();
       m_importer = nullptr;
@@ -232,10 +236,10 @@ bool Document::saveDocument(const QUrl& url_, bool force_) {
   }
   QScopedPointer<Export::Exporter> exporter;
   if(m_fileFormat == Import::TellicoImporter::XML) {
-    exporter.reset(new Export::TellicoXMLExporter(m_coll));
+    exporter.reset(new Export::TellicoXMLExporter(m_coll, m_url));
     static_cast<Export::TellicoXMLExporter*>(exporter.data())->setIncludeImages(includeImages);
   } else {
-    exporter.reset(new Export::TellicoZipExporter(m_coll));
+    exporter.reset(new Export::TellicoZipExporter(m_coll, m_url));
     static_cast<Export::TellicoZipExporter*>(exporter.data())->setIncludeImages(includeImages);
   }
   item.setProgress(int(0.8*totalSteps));
@@ -269,7 +273,7 @@ bool Document::saveDocumentTemplate(const QUrl& url_, const QString& title_) {
   foreach(auto filter, m_coll->filters()) {
     collTemplate->addFilter(filter);
   }
-  QScopedPointer<Export::Exporter> exporter(new Export::TellicoXMLExporter(collTemplate));
+  QScopedPointer<Export::Exporter> exporter(new Export::TellicoXMLExporter(collTemplate, m_url));
   exporter->setURL(url_);
   // since we already asked about overwriting the file, force the save
   exporter->setOptions(exporter->options() | Export::ExportForce | Export::ExportComplete);
@@ -287,7 +291,7 @@ bool Document::closeDocument() {
 
 void Document::deleteContents() {
   if(m_coll) {
-    emit signalCollectionDeleted(m_coll);
+    Q_EMIT signalCollectionDeleted(m_coll);
   }
   // don't delete the m_importer here, bad things will happen
 
@@ -301,61 +305,161 @@ void Document::deleteContents() {
   m_cancelImageWriting = true;
 }
 
-void Document::appendCollection(Tellico::Data::CollPtr coll_) {
-  bool structuralChange = false;
-  appendCollection(m_coll, coll_, &structuralChange);
-  emit signalCollectionModified(m_coll, structuralChange);
-}
-
-void Document::appendCollection(Tellico::Data::CollPtr coll1_, Tellico::Data::CollPtr coll2_, bool* structuralChange_) {
-  if(structuralChange_) *structuralChange_ = false;
-  if(!coll1_ || !coll2_) {
+void Document::appendCollection(Tellico::Data::CollPtr coll_,
+                                Tellico::Data::CollectionMergeResult& result_,
+                                const Tellico::CollectionMergeOptions& options_) {
+  if(!m_coll || !coll_) {
     return;
   }
 
-  coll1_->blockSignals(true);
+  bool structuralChange = false;
 
-  foreach(FieldPtr field, coll2_->fields()) {
-    bool collChange = coll1_->mergeField(field);
-    if(collChange && structuralChange_) *structuralChange_ = true;
+  if(!result_.recorded) {
+    result_ = appendCollection(m_coll, coll_, options_, &structuralChange);
+  } else {
+    m_coll->blockSignals(true);
+
+    structuralChange = mergeFields(m_coll, coll_);
+    foreach(EntryPtr entry, result_.addedEntries) {
+      entry->setCollection(m_coll);
+    }
+    m_coll->addEntries(result_.addedEntries);
+    restoreLoans(result_);
+    restoreFilters(result_);
+
+    m_coll->blockSignals(false);
   }
 
-  Data::EntryList newEntries;
+  Q_EMIT signalCollectionModified(m_coll, structuralChange);
+}
+
+Tellico::Data::CollectionMergeResult Document::appendCollection(Tellico::Data::CollPtr coll1_,
+                                                                Tellico::Data::CollPtr coll2_,
+                                                                const Tellico::CollectionMergeOptions& options_,
+                                                                bool* structuralChange_) {
+  if(structuralChange_) *structuralChange_ = false;
+  if(!coll1_ || !coll2_) {
+    return {};
+  }
+
+  CollectionMergeResult result;
+  coll1_->blockSignals(true);
+
+  if(mergeFields(coll1_, coll2_) && structuralChange_) {
+    *structuralChange_ = true;
+  }
+
+  EntryMap entryMap;
   foreach(EntryPtr entry, coll2_->entries()) {
     Data::EntryPtr newEntry(new Data::Entry(*entry));
     newEntry->setCollection(coll1_);
-    newEntries << newEntry;
+    result.addedEntries.append(newEntry);
+    // map old entry id to new entry
+    entryMap.insert(entry->id(), newEntry);
   }
-  coll1_->addEntries(newEntries);
-  // TODO: merge filters and loans
+  coll1_->addEntries(result.addedEntries);
+
+  if(options_.importLoans) {
+    mergeLoans(coll1_, coll2_, entryMap, &result);
+  }
+  if(options_.importFilters) {
+    mergeFilters(coll1_, coll2_, &result);
+  }
+  result.recorded = true;
+
   coll1_->blockSignals(false);
+  return result;
 }
 
-Tellico::Data::MergePair Document::mergeCollection(Tellico::Data::CollPtr coll_) {
+void Document::unAppendCollection(Tellico::Data::FieldList origFields_,
+                                  const Tellico::Data::CollectionMergeResult& result_) {
+  m_coll->blockSignals(true);
   bool structuralChange = false;
-  const auto mergeResult = mergeCollection(m_coll, coll_, &structuralChange);
-  emit signalCollectionModified(m_coll, structuralChange);
-  return mergeResult;
+
+  removeFilters(result_);
+  // Loans reference entries, so remove them first.
+  removeLoans(result_);
+  m_coll->removeEntries(result_.addedEntries);
+
+  StringSet origFieldNames;
+  foreach(FieldPtr field, origFields_) {
+    m_coll->modifyField(field);
+    origFieldNames.add(field->name());
+    structuralChange = true;
+  }
+
+  // since Collection::removeField() iterates over all entries to reset the value of the field
+  // don't removeField() until after removeEntry() is done
+  FieldList currFields = m_coll->fields();
+  foreach(FieldPtr field, currFields) {
+    if(!origFieldNames.contains(field->name())) {
+      m_coll->removeField(field);
+      structuralChange = true;
+    }
+  }
+  m_coll->blockSignals(false);
+  Q_EMIT signalCollectionModified(m_coll, structuralChange);
 }
 
-Tellico::Data::MergePair Document::mergeCollection(Tellico::Data::CollPtr coll1_, Tellico::Data::CollPtr coll2_, bool* structuralChange_) {
-  if(structuralChange_) *structuralChange_ = false;
-  MergePair pair;
-  if(!coll1_ || !coll2_) {
-    return pair;
+void Document::mergeCollection(Tellico::Data::CollPtr coll_,
+                               Tellico::Data::CollectionMergeResult& result_,
+                               const Tellico::CollectionMergeOptions& options_) {
+  if(!m_coll || !coll_) {
+    return;
   }
+
+  bool structuralChange = false;
+   if(!result_.recorded) {
+     result_ = mergeCollection(m_coll, coll_, options_, &structuralChange);
+   } else {
+     m_coll->blockSignals(true);
+     structuralChange = mergeFields(m_coll, coll_);
+
+     foreach(EntryPtr entry, result_.addedEntries) {
+       entry->setCollection(m_coll);
+     }
+    m_coll->addEntries(result_.addedEntries);
+
+    // Replay in original order since one target entry may have been
+    // changed multiple times during the original merge.
+    foreach(const EntryMergeChange& change, result_.modifiedEntries) {
+      auto it = change.newValues.constBegin();
+      while(it != change.newValues.constEnd()) {
+        change.entry->setField(it.key(), it.value(), false /* mdate change */);
+        ++it;
+      }
+      m_coll->updateDicts({change.entry}, QStringList());
+    }
+
+    restoreLoans(result_);
+    restoreFilters(result_);
+    m_coll->blockSignals(false);
+  }
+
+  Q_EMIT signalCollectionModified(m_coll, structuralChange);
+}
+
+Tellico::Data::CollectionMergeResult Document::mergeCollection(Tellico::Data::CollPtr coll1_,
+                                                               Tellico::Data::CollPtr coll2_,
+                                                               const Tellico::CollectionMergeOptions& options_,
+                                                               bool* structuralChange_) {
+  if(structuralChange_) *structuralChange_ = false;
+  if(!coll1_ || !coll2_) {
+    return {};
+  }
+
+  CollectionMergeResult result;
 
   coll1_->blockSignals(true);
-  Data::FieldList fields = coll2_->fields();
-  foreach(FieldPtr field, fields) {
-    bool collChange = coll1_->mergeField(field);
-    if(collChange && structuralChange_) *structuralChange_ = true;
+  if(mergeFields(coll1_, coll2_) && structuralChange_) {
+    *structuralChange_ = true;
   }
 
+  EntryMap entryMap;
   EntryList currEntries = coll1_->entries();
   EntryList newEntries = coll2_->entries();
-  std::sort(currEntries.begin(), currEntries.end(), Data::EntryCmp(QStringLiteral("title")));
-  std::sort(newEntries.begin(), newEntries.end(), Data::EntryCmp(QStringLiteral("title")));
+  std::sort(currEntries.begin(), currEntries.end(), Data::EntryCmp(coll1_->titleField()));
+  std::sort(newEntries.begin(), newEntries.end(), Data::EntryCmp(coll1_->titleField()));
 
   const int currTotal = currEntries.count();
   int lastMatchId = 0;
@@ -376,7 +480,7 @@ Tellico::Data::MergePair Document::mergeCollection(Tellico::Data::CollPtr coll1_
       for(int i = 0; i < currTotal; ++i) {
         // since we're sorted by title, track the index of the previous match and start comparison there
         currEntry = currEntries.at((i+lastMatchId) % currTotal);
-        const int match = coll1_->sameEntry(currEntry, newEntry);
+        const auto match = coll1_->sameEntry(currEntry, newEntry);
         if(match >= EntryComparison::ENTRY_PERFECT_MATCH) {
           matchEntry = currEntry;
           lastMatchId = (i+lastMatchId) % currTotal;
@@ -391,90 +495,80 @@ Tellico::Data::MergePair Document::mergeCollection(Tellico::Data::CollPtr coll1_
     }
     if(matchEntry) {
       checkSameId = checkSameId || (matchEntry->id() == newEntry->id());
-      Merge::mergeEntry(matchEntry, newEntry);
+
+      // remember original field values
+      Data::EntryMergeChange change;
+      change.entry = matchEntry;
+      foreach(FieldPtr field, coll1_->fields()) {
+        // Derived values are calculated from other fields and should not
+        // be stored directly.
+        if(!field->hasFlag(Field::Derived)) {
+          change.oldValues.insert(field->name(), matchEntry->field(field));
+        }
+      }
+
+      if(Merge::mergeEntry(matchEntry, newEntry)) {
+        foreach(FieldPtr field, coll1_->fields()) {
+          if(!field->hasFlag(Field::Derived)) {
+            change.newValues.insert(field->name(), matchEntry->field(field));
+          }
+        }
+        result.modifiedEntries.append(std::move(change));
+        coll1_->updateDicts({matchEntry}, QStringList());
+      }
+      // map new entry id to old entry
+      entryMap.insert(newEntry->id(), matchEntry);
     } else {
       Data::EntryPtr e(new Data::Entry(*newEntry));
       e->setCollection(coll1_);
       // keep track of which entries got added
-      pair.first.append(e);
+      result.addedEntries.append(e);
     }
   }
-  coll1_->addEntries(pair.first);
-  // TODO: merge filters and loans
+  coll1_->addEntries(result.addedEntries);
+  if(options_.importLoans) {
+    mergeLoans(coll1_, coll2_, entryMap, &result);
+  }
+  if(options_.importFilters) {
+    mergeFilters(coll1_, coll2_, &result);
+  }
+  result.recorded = true;
+
   coll1_->blockSignals(false);
-  return pair;
+  return result;
 }
 
-void Document::replaceCollection(Tellico::Data::CollPtr coll_) {
-  if(!coll_) {
-    return;
-  }
-
-  QUrl url = QUrl::fromLocalFile(TC_I18N1(Tellico::untitledFilename));
-  setURL(url);
-  m_validFile = false;
-
-  emit signalCollectionDeleted(m_coll);
-  m_coll = coll_;
-  m_coll->setTrackGroups(true);
-  m_cancelImageWriting = true;
-  emit signalCollectionAdded(m_coll);
-}
-
-void Document::unAppendCollection(Tellico::Data::FieldList origFields_, QList<int> addedEntries_) {
-  m_coll->blockSignals(true);
-  bool structuralChange = false;
-
-  StringSet origFieldNames;
-  foreach(FieldPtr field, origFields_) {
-    m_coll->modifyField(field);
-    origFieldNames.add(field->name());
-    structuralChange = true;
-  }
-
-  EntryList entriesToRemove;
-  foreach(int id, addedEntries_) {
-    auto e = m_coll->entryById(id);
-    if(e) entriesToRemove << e;
-  }
-  m_coll->removeEntries(entriesToRemove);
-
-  // since Collection::removeField() iterates over all entries to reset the value of the field
-  // don't removeField() until after removeEntry() is done
-  FieldList currFields = m_coll->fields();
-  foreach(FieldPtr field, currFields) {
-    if(!origFieldNames.has(field->name())) {
-      m_coll->removeField(field);
-      structuralChange = true;
-    }
-  }
-  m_coll->blockSignals(false);
-  emit signalCollectionModified(m_coll, structuralChange);
-}
-
-void Document::unMergeCollection(Tellico::Data::FieldList origFields_, Tellico::Data::MergePair entryPair_) {
+void Document::unMergeCollection(Tellico::Data::FieldList origFields_,
+                                 const Tellico::Data::CollectionMergeResult& result_) {
   m_coll->blockSignals(true);
   bool structuralChange = false;
 
   QStringList origFieldNames;
-  foreach(FieldPtr field, origFields_) {
+  for(auto field : origFields_) {
     m_coll->modifyField(field);
     origFieldNames << field->name();
     structuralChange = true;
   }
 
-  // first item in pair are the entries added by the operation, remove them
-  EntryList entries = entryPair_.first;
-  m_coll->removeEntries(entries);
+  removeFilters(result_);
+  // Loans reference entries, so remove them first.
+  removeLoans(result_);
+  m_coll->removeEntries(result_.addedEntries);
 
-  // second item in pair are the entries which got modified by the original merge command
-  const QString track = QStringLiteral("track");
-  PairVector trackChanges = entryPair_.second;
+  // second item contains the original values of entries modified by
+  // the merge operation
+  const auto entryChanges = result_.modifiedEntries;
   // need to go through them in reverse since one entry may have been modified multiple times
-  // first item in the pair is the entry pointer
-  // second item is the old value of the track field
-  for(int i = trackChanges.count()-1; i >= 0; --i) {
-    trackChanges[i].first->setField(track, trackChanges[i].second);
+  for(int i = entryChanges.count()-1; i >= 0; --i) {
+    const auto& change = entryChanges.at(i);
+    auto it = change.oldValues.constBegin();
+    while(it != change.oldValues.constEnd()) {
+      // Restore "mdate" itself rather than changing it as a side effect
+      // of restoring another field.
+      change.entry->setField(it.key(), it.value(), false /* mdate change */);
+      ++it;
+    }
+    m_coll->updateDicts({change.entry}, QStringList());
   }
 
   // since Collection::removeField() iterates over all entries to reset the value of the field
@@ -487,7 +581,23 @@ void Document::unMergeCollection(Tellico::Data::FieldList origFields_, Tellico::
     }
   }
   m_coll->blockSignals(false);
-  emit signalCollectionModified(m_coll, structuralChange);
+  Q_EMIT signalCollectionModified(m_coll, structuralChange);
+}
+
+void Document::replaceCollection(Tellico::Data::CollPtr coll_) {
+  if(!coll_) {
+    return;
+  }
+
+  QUrl url = QUrl::fromLocalFile(TC_I18N1(Tellico::untitledFilename));
+  setURL(url);
+  m_validFile = false;
+
+  Q_EMIT signalCollectionDeleted(m_coll);
+  m_coll = coll_;
+  m_coll->setTrackGroups(true);
+  m_cancelImageWriting = true;
+  Q_EMIT signalCollectionAdded(m_coll);
 }
 
 bool Document::isEmpty() const {
@@ -507,17 +617,6 @@ bool Document::loadAllImagesNow() const {
   return Import::TellicoImporter::loadAllImages(m_url);
 }
 
-Tellico::Data::EntryList Document::filteredEntries(Tellico::FilterPtr filter_) const {
-  Data::EntryList matches;
-  Data::EntryList entries = m_coll->entries();
-  foreach(EntryPtr entry, entries) {
-    if(filter_->matches(entry)) {
-      matches.append(entry);
-    }
-  }
-  return matches;
-}
-
 void Document::checkOutEntry(Tellico::Data::EntryPtr entry_) {
   if(!entry_) {
     return;
@@ -531,9 +630,7 @@ void Document::checkOutEntry(Tellico::Data::EntryPtr entry_) {
     m_coll->addField(f);
   }
   entry_->setField(loaned, QStringLiteral("true"));
-  EntryList vec;
-  vec.append(entry_);
-  m_coll->updateDicts(vec, QStringList() << loaned);
+  m_coll->updateDicts(EntryList() << entry_, QStringList() << loaned);
 }
 
 void Document::checkInEntry(Tellico::Data::EntryPtr entry_) {
@@ -553,9 +650,9 @@ void Document::renameCollection(const QString& newTitle_) {
   m_coll->setTitle(newTitle_);
 }
 
-// this only gets called when a zip file with images is opened
-// by loading every image, it gets pulled out of the zip file and
-// copied to disk. Then the zip file can be closed and not retained in memory
+// this only gets called when a file with images include (either zip or xml) is opened
+// by loading every image, it gets pulled out of the file and
+// copied to disk. Then the file can be closed and not retained in memory
 void Document::slotLoadAllImages() {
   myLog() << "Loading all images into cache...";
   QString id;
@@ -563,11 +660,11 @@ void Document::slotLoadAllImages() {
   foreach(EntryPtr entry, m_coll->entries()) {
     foreach(FieldPtr field, m_coll->imageFields()) {
       id = entry->field(field);
-      if(id.isEmpty() || images.has(id)) {
+      if(id.isEmpty() || images.contains(id)) {
         continue;
       }
       // this is the early loading, so just by calling imageById()
-      // the image gets sucked from the zip file and written to disk
+      // the image gets sucked from the file and written to disk
       // by ImageFactory::imageById()
       // TODO:: does this need to check against images with link only?
       if(ImageFactory::imageById(id).isNull()) {
@@ -588,13 +685,145 @@ void Document::slotLoadAllImages() {
   if(m_cancelImageWriting) {
     myLog() << "slotLoadAllImages() - cancel image writing";
   } else {
-    emit signalCollectionImagesLoaded(m_coll);
+    Q_EMIT signalCollectionImagesLoaded(m_coll);
   }
 
   m_cancelImageWriting = false;
   if(m_importer) {
     m_importer->deleteLater();
     m_importer = nullptr;
+  }
+}
+
+bool Document::mergeFields(Tellico::Data::CollPtr targetColl_,
+                           Tellico::Data::CollPtr sourceColl_) {
+  bool structuralChange = false;
+  foreach(FieldPtr field, sourceColl_->fields()) {
+    if(targetColl_->mergeField(field)) {
+      structuralChange = true;
+    }
+  }
+  return structuralChange;
+}
+
+void Document::mergeLoans(Tellico::Data::CollPtr targetColl_,
+                          Tellico::Data::CollPtr sourceColl_,
+                          const EntryMap& entryMap_,
+                          Tellico::Data::CollectionMergeResult* result_) {
+  foreach(BorrowerPtr sourceBorrower, sourceColl_->borrowers()) {
+    auto targetBorrower = targetColl_->borrowerByName(sourceBorrower->name());
+
+    if(!targetBorrower) {
+      targetBorrower = BorrowerPtr(new Borrower(sourceBorrower->name(),
+                                                Tellico::uid()));
+      targetColl_->addBorrower(targetBorrower);
+      result_->addedBorrowers.append(targetBorrower);
+    }
+
+    foreach(LoanPtr sourceLoan, sourceBorrower->loans()) {
+      if(!sourceLoan || !sourceLoan->entry()) {
+        continue;
+      }
+
+      const EntryPtr targetEntry = entryMap_.value(sourceLoan->entry()->id());
+      if(!targetEntry) {
+        continue;
+      }
+
+      LoanPtr loan(new Loan(targetEntry,
+                            sourceLoan->loanDate(),
+                            sourceLoan->dueDate(),
+                            sourceLoan->note()));
+      targetBorrower->addLoan(loan);
+      result_->addedLoans.append(loan);
+    }
+  }
+}
+
+void Document::restoreLoans(const Tellico::Data::CollectionMergeResult& result_) {
+  foreach(BorrowerPtr borrower, result_.addedBorrowers) {
+    m_coll->addBorrower(borrower);
+  }
+
+  foreach(LoanPtr loan, result_.addedLoans) {
+    const BorrowerPtr borrower = loan->borrower();
+    if(borrower && !borrower->loans().contains(loan)) {
+      borrower->addLoan(loan);
+    }
+  }
+}
+
+void Document::removeLoans(const Tellico::Data::CollectionMergeResult& result_) {
+  foreach(LoanPtr loan, result_.addedLoans) {
+    const BorrowerPtr borrower = loan->borrower();
+    if(borrower) {
+      borrower->removeLoan(loan);
+    }
+  }
+
+  foreach(BorrowerPtr borrower, result_.addedBorrowers) {
+    m_coll->removeBorrower(borrower);
+  }
+}
+
+void Document::mergeFilters(Tellico::Data::CollPtr targetColl_,
+                            Tellico::Data::CollPtr sourceColl_,
+                            Tellico::Data::CollectionMergeResult* result_) {
+  foreach(FilterPtr sourceFilter, sourceColl_->filters()) {
+    if(!sourceFilter) {
+      continue;
+    }
+
+    FilterPtr sameNameFilter;
+    foreach(FilterPtr targetFilter, targetColl_->filters()) {
+      if(targetFilter->name() == sourceFilter->name()) {
+        sameNameFilter = targetFilter;
+        break;
+      }
+    }
+
+    // Same name and same rules means the filter is already present.
+    if(sameNameFilter && sameNameFilter->hasSameRules(*sourceFilter)) {
+      continue;
+    }
+
+    QString name = sourceFilter->name();
+    // Same name but different rules: generate an unused numbered name
+    if(sameNameFilter) {
+      const QString baseName = name;
+      int suffix = 1;
+
+      while(true) {
+        name = QStringLiteral("%1 (%2)").arg(baseName).arg(suffix++);
+        bool nameExists = false;
+        foreach(FilterPtr targetFilter, targetColl_->filters()) {
+          if(targetFilter->name() == name) {
+            nameExists = true;
+            break;
+          }
+        }
+        if(!nameExists) {
+          break;
+        }
+      }
+    }
+
+    FilterPtr filter(new Filter(*sourceFilter));
+    filter->setName(name);
+    targetColl_->addFilter(filter);
+    result_->addedFilters.append(filter);
+  }
+}
+
+void Document::restoreFilters(const Tellico::Data::CollectionMergeResult& result_) {
+  foreach(FilterPtr filter, result_.addedFilters) {
+    m_coll->addFilter(filter);
+  }
+}
+
+void Document::removeFilters(const Tellico::Data::CollectionMergeResult& result_) {
+  foreach(FilterPtr filter, result_.addedFilters) {
+    m_coll->removeFilter(filter);
   }
 }
 
@@ -618,7 +847,7 @@ void Document::writeAllImages(int cacheDir_, const QUrl& localDir_) {
   foreach(EntryPtr entry, entries) {
     foreach(FieldPtr field, imageFields) {
       id = entry->field(field);
-      if(id.isEmpty() || images.has(id)) {
+      if(id.isEmpty() || images.contains(id)) {
         continue;
       }
       images.add(id);
@@ -627,7 +856,7 @@ void Document::writeAllImages(int cacheDir_, const QUrl& localDir_) {
       }
       // careful here, if we're writing to LocalDir, need to read from the old LocalDir and write to new
       bool success;
-      if(cacheDir == ImageFactory::LocalDir) {
+      if(imgDir) {
         success = ImageFactory::writeCachedImage(id, imgDir.data());
       } else {
         success = ImageFactory::writeCachedImage(id, cacheDir);
@@ -648,6 +877,17 @@ void Document::writeAllImages(int cacheDir_, const QUrl& localDir_) {
     }
   }
 
+  // for saving to local directory, might need to remove images who are no longer in collection
+  if(cacheDir == ImageFactory::LocalDir) {
+    const auto imagesToRemove = m_coll->imagesToRemove();
+    for(const auto& imageToRemove : imagesToRemove) {
+      // possible that images removed from one entry are also used in a different entry
+      if(!images.contains(imageToRemove)) {
+        imgDir->removeImage(imageToRemove);
+      }
+    }
+  }
+
   if(m_cancelImageWriting) {
     myLog() << "Document::writeAllImages() - image writing was cancelled";
   }
@@ -664,7 +904,7 @@ bool Document::pruneImages() {
   foreach(EntryPtr entry, entries) {
     foreach(FieldPtr field, imageFields) {
       id = entry->field(field);
-      if(id.isEmpty() || images.has(id)) {
+      if(id.isEmpty() || images.contains(id)) {
         continue;
       }
       const Data::Image& img = ImageFactory::imageById(id);
@@ -718,7 +958,7 @@ void Document::removeImagesNotInCollection(Tellico::Data::EntryList entries_, Te
   foreach(FieldPtr field, fields) {
     foreach(EntryPtr entry, entries_) {
       QString id = entry->field(field);
-      if(!id.isEmpty() && imagesToCheck.has(id) && !images.has(id)) {
+      if(!id.isEmpty() && imagesToCheck.contains(id) && !images.contains(id)) {
         imagesToRemove.add(id);
       }
     }

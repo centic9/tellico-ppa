@@ -3,9 +3,9 @@
     "command": "tellico",
     "branch": "master",
     "runtime": "org.kde.Platform",
-    "runtime-version": "6.8",
+    "runtime-version": "6.11",
     "base": "io.qt.qtwebengine.BaseApp",
-    "base-version": "6.8",
+    "base-version": "6.11",
     "sdk": "org.kde.Sdk",
     "rename-icon": "tellico",
     "tags": [
@@ -38,8 +38,14 @@
             "sources": [
                 {
                     "type": "archive",
-                    "url": "https://poppler.freedesktop.org/poppler-24.03.0.tar.xz",
-                    "sha256": "bafbf0db5713dec25b5d16eb2cd87e4a62351cdc40f050c3937cd8dd6882d446"
+                    "url": "https://poppler.freedesktop.org/poppler-26.08.0.tar.xz",
+                    "sha256": "dc906e68cea698109706ac6aa3d2c9d4512fcfcac42d90b8afcda486d1b9abd0",
+                    "x-checker-data": {
+                        "type": "anitya",
+                        "project-id": 3686,
+                        "stable-only": true,
+                        "url-template": "https://poppler.freedesktop.org/poppler-$version.tar.xz"
+                    }
                 }
             ],
             "modules": [
@@ -53,8 +59,14 @@
                     "sources": [
                         {
                             "type": "archive",
-                            "url": "https://archives.boost.io/release/1.84.0/source/boost_1_84_0.tar.bz2",
-                            "sha256": "cc4b893acf645c9d4b698e9a0f08ca8846aa5d6c68275c14c3e7949c24109454"
+                            "url": "https://archives.boost.io/release/1.92.0/source/boost_1_92_0.tar.bz2",
+                            "sha256": "5c1d40cb8e19adbf740a4ec2da35b3e58f3f5804b1dce44deb53df72193cbc6c",
+                            "x-checker-data": {
+                                "type": "anitya",
+                                "project-id": 6845,
+                                "stable-only": true,
+                                "url-template": "https://archives.boost.io/release/$version/source/boost_${major}_${minor}_${patch}.tar.bz2"
+                            }
                         }
                     ]
                 },
@@ -64,12 +76,14 @@
                     "builddir": true,
                     "sources": [
                         {
-                            "type": "git",
-                            "url": "https://github.com/uclouvain/openjpeg.git",
-                            "tag": "v2.5.2",
+                            "type": "archive",
+                            "url": "https://github.com/uclouvain/openjpeg/archive/refs/tags/v2.5.4.tar.gz",
+                            "sha256": "a695fbe19c0165f295a8531b1e4e855cd94d0875d2f88ec4b61080677e27188a",
                             "x-checker-data": {
-                                "type": "git",
-                                "tag-pattern": "^v([\\d.]+)$"
+                                "type": "anitya",
+                                "project-id": 2550,
+                                "stable-only": true,
+                                "url-template": "https://github.com/uclouvain/openjpeg/archive/refs/tags/v$version.tar.gz"
                             }
                         }
                     ],
@@ -91,9 +105,15 @@
             "buildsystem": "cmake",
             "sources": [
                 {
-                    "type": "git",
-                    "url": "https://github.com/nemtrif/utfcpp.git",
-                    "tag": "v4.0.5"
+                    "type": "archive",
+                    "url": "https://github.com/nemtrif/utfcpp/archive/refs/tags/v4.2.0.tar.gz",
+                    "sha256": "54a8e96ea835a7359e8e53d03e30e9833d51350cc4615ff53f8449ef19ee46ab",
+                    "x-checker-data": {
+                        "type": "anitya",
+                        "project-id": 20545,
+                        "stable-only": true,
+                        "url-template": "https://github.com/nemtrif/utfcpp/archive/refs/tags/v$version.tar.gz"
+                    }
                 }
             ]
         },
@@ -106,8 +126,8 @@
             "sources": [
                 {
                     "type": "archive",
-                    "url": "https://taglib.github.io/releases/taglib-2.0.2.tar.gz",
-                    "sha256": "0de288d7fe34ba133199fd8512f19cc1100196826eafcb67a33b224ec3a59737",
+                    "url": "https://taglib.github.io/releases/taglib-2.3.2.tar.gz",
+                    "sha256": "3ca2d8afaa7f1cf7f6ed10e511ebc368bfacd6dcaa3dbfa690b89e502e8963dc",
                     "x-checker-data": {
                         "type": "anitya",
                         "project-id": 1982,
@@ -121,13 +141,13 @@
             "name": "kcddb",
             "buildsystem": "cmake-ninja",
             "config-opts": [
+                "-DBUILD_TESTING=OFF",
                 "-DBUILD_WITH_QT6=ON"
-            ],           
+            ],
             "sources": [
                 {
                     "type": "git",
-                    "url": "https://invent.kde.org/multimedia/libkcddb.git",
-                    "branch": "release/24.08"
+                    "url": "https://invent.kde.org/multimedia/libkcddb.git"
                 }
             ]
         },
@@ -137,8 +157,8 @@
             "sources": [
                 {
                     "type": "archive",
-                    "url": "https://ftp.indexdata.com/pub/yaz/yaz-5.34.1.tar.gz",
-                    "sha256": "393ff4fbbf9194465996236f39efb2962848820247296aec2a6170b0d5d2a44c",
+                    "url": "https://ftp.indexdata.com/pub/yaz/yaz-5.38.0.tar.gz",
+                    "sha256": "c35f3994d382b42c43954253c1f24d1c0f93f0cb960532b69efa399b31b39b10",
                     "x-checker-data": {
                         "type": "anitya",
                         "project-id": 5287,
@@ -153,18 +173,23 @@
             "buildsystem": "autotools",
             "config-opts": [
                 "--disable-static",
-                "--without-cdda-player"
+                "--without-cdda-player",
+                "--without-iso-info",
+                "--without-iso-read",
+                "--without-cd-read",
+                "--without-cd-info",
+                "--without-cd-drive"
             ],
             "sources": [
                 {
                     "type": "archive",
-                    "url": "https://ftp.gnu.org/gnu/libcdio/libcdio-2.1.0.tar.bz2",
-                    "sha256": "8550e9589dbd594bfac93b81ecf129b1dc9d0d51e90f9696f1b2f9b2af32712b",
+                    "url": "https://github.com/libcdio/libcdio-C/releases/download/2.4.0/libcdio-2.4.0.tar.bz2",
+                    "sha256": "8e6a305f81e45a78b41ce696d34497cc208d97075469d7304c11a6d44bf006ac",
                     "x-checker-data": {
                         "type": "anitya",
                         "project-id": 1573,
                         "stable-only": true,
-                        "url-template": "https://ftp.gnu.org/gnu/libcdio/libcdio-$version.tar.bz2"
+                        "url-template": "https://github.com/libcdio/libcdio-C/releases/download/$version/libcdio-$version.tar.bz2"
                     }
                 }
             ]

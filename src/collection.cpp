@@ -95,7 +95,7 @@ bool Collection::addField(Tellico::Data::FieldPtr field_) {
   m_fieldByTitle.insert(field_->title(), field_.data());
 
   // always default to using field with title name as title
-  if(field_->name() == QLatin1String("title")) m_titleField = field_->name();
+  if(field_->name() == QLatin1StringView("title")) m_titleField = field_->name();
 
   if(field_->formatType() == FieldFormat::FormatName) {
     m_peopleFields.append(field_); // list of people attributes
@@ -141,7 +141,7 @@ bool Collection::addField(Tellico::Data::FieldPtr field_) {
   // refresh all dependent fields, in case one references this new one
   foreach(FieldPtr existingField, m_fields) {
     if(existingField->hasFlag(Field::Derived)) {
-      emit signalRefreshField(existingField);
+      Q_EMIT signalRefreshField(existingField);
     }
   }
 
@@ -160,7 +160,7 @@ bool Collection::mergeField(Tellico::Data::FieldPtr newField_) {
     Data::FieldPtr f(new Field(*newField_));
     bool success = addField(f);
     if(success) {
-      emit mergeAddedField(CollPtr(this), f);
+      Q_EMIT mergeAddedField(CollPtr(this), f);
     } else {
       myDebug() << "Failed to add field:" << f->name();
     }
@@ -179,6 +179,8 @@ bool Collection::mergeField(Tellico::Data::FieldPtr newField_) {
     return structuralChange;
   }
 
+  FieldPtr mergedField(new Field(*currField));
+
   // if field is a Choice, then make sure all values are there
   if(currField->type() == Field::Choice && currField->allowed() != newField_->allowed()) {
     QStringList allowed = currField->allowed();
@@ -189,14 +191,15 @@ bool Collection::mergeField(Tellico::Data::FieldPtr newField_) {
         structuralChange = true;
       }
     }
-    currField->setAllowed(allowed);
+    mergedField->setAllowed(allowed);
   }
 
   // don't change original format flags
   // don't change original category
   // add new description if current is empty
-  if(currField->description().isEmpty()) {
-    currField->setDescription(newField_->description());
+  if(currField->description().isEmpty() && !newField_->description().isEmpty()) {
+    mergedField->setDescription(newField_->description());
+    structuralChange = true;
   }
 
   // if new field has additional extended properties, add those
@@ -204,40 +207,43 @@ bool Collection::mergeField(Tellico::Data::FieldPtr newField_) {
     const QString propName = it.key();
     const QString currValue = currField->property(propName);
     if(currValue.isEmpty()) {
-      currField->setProperty(propName, it.value());
+      mergedField->setProperty(propName, it.value());
       structuralChange = true;
     } else if (it.value() != currValue) {
-      if(currField->type() == Field::URL && propName == QLatin1String("relative")) {
+      if(currField->type() == Field::URL && propName == QLatin1StringView("relative")) {
         myWarning() << "relative URL property does not match for " << currField->name();
-      } else if((currField->type() == Field::Table && propName == QLatin1String("columns"))
-             || (currField->type() == Field::Rating && propName == QLatin1String("maximum"))) {
+      } else if((currField->type() == Field::Table && propName == QLatin1StringView("columns"))
+             || (currField->type() == Field::Rating && propName == QLatin1StringView("maximum"))) {
         bool ok;
         uint currNum = Tellico::toUInt(currValue, &ok);
         uint newNum = Tellico::toUInt(it.value(), &ok);
         if(newNum > currNum) { // bigger values
-          currField->setProperty(propName, QString::number(newNum));
+          mergedField->setProperty(propName, QString::number(newNum));
           structuralChange = true;
         }
-      } else if(currField->type() == Field::Rating && propName == QLatin1String("minimum")) {
+      } else if(currField->type() == Field::Rating && propName == QLatin1StringView("minimum")) {
         bool ok;
         uint currNum = Tellico::toUInt(currValue, &ok);
         uint newNum = Tellico::toUInt(it.value(), &ok);
         if(newNum < currNum) { // smaller values
-          currField->setProperty(propName, QString::number(newNum));
+          mergedField->setProperty(propName, QString::number(newNum));
           structuralChange = true;
         }
-      }
-    }
-    if(propName == QLatin1String("template") && currField->hasFlag(Field::Derived)) {
-      DerivedValue dv(currField);
-      if(dv.isRecursive(this)) {
-        currField->setProperty(QStringLiteral("template"), QString());
       }
     }
   }
 
   // combine flags
-  currField->setFlags(currField->flags() | newField_->flags());
+  const auto mergedFlags = currField->flags() | newField_->flags();
+  if(mergedFlags != currField->flags()) {
+    mergedField->setFlags(mergedFlags);
+    structuralChange = true;
+  }
+
+  if(structuralChange) {
+    modifyField(mergedField);
+  }
+
   return structuralChange;
 }
 
@@ -247,7 +253,6 @@ bool Collection::modifyField(Tellico::Data::FieldPtr newField_) {
   if(!newField_) {
     return false;
   }
-//  myDebug() << ";
 
 // the field name never changes
   const QString fieldName = newField_->name();
@@ -271,7 +276,7 @@ bool Collection::modifyField(Tellico::Data::FieldPtr newField_) {
   }
 
   // now replace the field pointer in the list
-  int pos = m_fields.indexOf(oldField);
+  const auto pos = m_fields.indexOf(oldField);
   if(pos > -1) {
     m_fields.replace(pos, newField_);
   } else {
@@ -279,7 +284,7 @@ bool Collection::modifyField(Tellico::Data::FieldPtr newField_) {
     return false;
   }
 
-  // update category list.
+  // update category list
   if(oldField->category() != newField_->category()) {
     m_fieldCategories.clear();
     foreach(FieldPtr it, m_fields) {
@@ -369,7 +374,7 @@ bool Collection::modifyField(Tellico::Data::FieldPtr newField_) {
   // now to update all entries if the field is a derived value and the template changed
   if(newField_->hasFlag(Field::Derived) &&
      oldField->property(QStringLiteral("template")) != newField_->property(QStringLiteral("template"))) {
-    emit signalRefreshField(newField_);
+    Q_EMIT signalRefreshField(newField_);
   }
 
   return true;
@@ -430,7 +435,7 @@ bool Collection::removeField(Tellico::Data::FieldPtr field_, bool force_/*=false
   // while removing one, so refresh all of them
   foreach(FieldPtr field, m_fields) {
     if(field->hasFlag(Field::Derived)) {
-      emit signalRefreshField(field);
+      Q_EMIT signalRefreshField(field);
     }
   }
 
@@ -455,6 +460,8 @@ void Collection::addEntries(const Tellico::Data::EntryList& entries_) {
     return;
   }
 
+  const QString cdateName(QStringLiteral("cdate"));
+  const QString mdateName(QStringLiteral("mdate"));
   foreach(EntryPtr entry, entries_) {
     if(!entry) {
       Q_ASSERT(entry);
@@ -483,16 +490,16 @@ void Collection::addEntries(const Tellico::Data::EntryList& entries_) {
     }
     m_entryById.insert(entry->id(), entry.data());
 
-    if(hasField(QStringLiteral("cdate")) && entry->field(QStringLiteral("cdate")).isEmpty()) {
+    if(hasField(cdateName) && entry->field(cdateName).isEmpty()) {
       // use mdate if it exists
-      QString cdate = entry->field(QStringLiteral("mdate"));
+      QString cdate = entry->field(mdateName);
       if(cdate.isEmpty()) {
         cdate = QDate::currentDate().toString(Qt::ISODate);
       }
-      entry->setField(QStringLiteral("cdate"), cdate, false);
+      entry->setField(cdateName, cdate, false);
     }
-    if(hasField(QStringLiteral("mdate")) && entry->field(QStringLiteral("mdate")).isEmpty()) {
-      entry->setField(QStringLiteral("mdate"), QDate::currentDate().toString(Qt::ISODate), false);
+    if(hasField(mdateName) && entry->field(mdateName).isEmpty()) {
+      entry->setField(mdateName, QDate::currentDate().toString(Qt::ISODate), false);
     }
   }
   if(m_trackGroups) {
@@ -520,7 +527,7 @@ void Collection::removeEntriesFromDicts(const Tellico::Data::EntryList& entries_
     }
   }
   if(!modifiedGroups.isEmpty()) {
-    emit signalGroupsModified(CollPtr(this), modifiedGroups.values());
+    Q_EMIT signalGroupsModified(CollPtr(this), modifiedGroups.values());
   }
 }
 
@@ -571,35 +578,12 @@ Tellico::Data::FieldList Collection::fieldsByCategory(const QString& cat_) {
   return list;
 }
 
-QString Collection::fieldNameByTitle(const QString& title_) const {
-  if(title_.isEmpty()) {
-    return QString();
-  }
-  FieldPtr f = fieldByTitle(title_);
-  if(!f) { // might happen in MainWindow::saveCollectionOptions
-    return QString();
-  }
-  return f->name();
-}
-
 QStringList Collection::fieldNames() const {
   return m_fieldByName.keys();
 }
 
 QStringList Collection::fieldTitles() const {
   return m_fieldByTitle.keys();
-}
-
-QString Collection::fieldTitleByName(const QString& name_) const {
-  if(name_.isEmpty()) {
-    return QString();
-  }
-  FieldPtr f = fieldByName(name_);
-  if(!f) {
-    myWarning() << "no field named " << name_;
-    return QString();
-  }
-  return f->title();
 }
 
 QStringList Collection::valuesByFieldName(const QString& name_) const {
@@ -669,7 +653,8 @@ Tellico::Data::EntryGroupDict* Collection::entryGroupDictByName(const QString& n
 void Collection::populateDict(Tellico::Data::EntryGroupDict* dict_, const QString& fieldName_, const Tellico::Data::EntryList& entries_) {
 //  myDebug() << fieldName_;
   Q_ASSERT(dict_);
-  const bool isBool = hasField(fieldName_) && fieldByName(fieldName_)->type() == Field::Bool;
+  auto f = fieldByName(fieldName_);
+  const bool isBool = f && f->type() == Field::Bool;
 
   QSet<EntryGroup*> modifiedGroups;
   foreach(EntryPtr entry, entries_) {
@@ -678,7 +663,8 @@ void Collection::populateDict(Tellico::Data::EntryGroupDict* dict_, const QStrin
       // find the group for this group name
       // bool fields use the field title
       if(isBool && !groupTitle.isEmpty()) {
-        groupTitle = fieldTitleByName(fieldName_);
+        // the f value is valid since isBool is true
+        groupTitle = f->title();
       }
       EntryGroup* group = dict_->value(groupTitle);
       // if the group doesn't exist, create it
@@ -696,7 +682,7 @@ void Collection::populateDict(Tellico::Data::EntryGroupDict* dict_, const QStrin
     } // end group loop
   } // end entry loop
   if(!modifiedGroups.isEmpty()) {
-    emit signalGroupsModified(CollPtr(this), modifiedGroups.values());
+    Q_EMIT signalGroupsModified(CollPtr(this), modifiedGroups.values());
   }
 }
 
@@ -811,6 +797,22 @@ void Collection::addBorrower(Tellico::Data::BorrowerPtr borrower_) {
   }
 }
 
+bool Collection::removeBorrower(Tellico::Data::BorrowerPtr borrower_) {
+  if(!borrower_) {
+    return false;
+  }
+  return m_borrowers.removeAll(borrower_) > 0;
+}
+
+Tellico::Data::BorrowerPtr Collection::borrowerByName(const QString& name_) const {
+  for(const auto& borrower : m_borrowers) {
+    if(borrower->name() == name_) {
+      return borrower;
+    }
+  }
+  return Data::BorrowerPtr();
+}
+
 void Collection::addFilter(Tellico::FilterPtr filter_) {
   if(!filter_) {
     return;
@@ -849,6 +851,7 @@ void Collection::clear() {
   m_entryGroupDicts.clear();
   m_entryGroups.clear();
   m_groupsToDelete.clear();
+  m_imagesToRemove.clear();
   m_filters.clear();
   m_borrowers.clear();
 }
@@ -879,11 +882,11 @@ int Collection::sameEntry(Tellico::Data::EntryPtr entry1_, Tellico::Data::EntryP
   int res = 0;
   // start with twice the title score
   // and since the minimum is > 10, then need more than just a perfect title match
-  res += EntryComparison::MATCH_WEIGHT_MED*EntryComparison::score(entry1_, entry2_, QStringLiteral("title"), this);
+  res += EntryComparison::MATCH_WEIGHT_MED*EntryComparison::score(entry1_, entry2_, entry1_->collection()->titleField(), this);
   // then add score for each field
   foreach(FieldPtr field, entry1_->collection()->fields()) {
     // skip title field and personal category
-    if(field->name() == QLatin1String("title") ||
+    if(field->name() == entry1_->collection()->titleField() ||
        field->category() == i18n("Personal")) {
       continue;
     }
@@ -896,6 +899,15 @@ int Collection::sameEntry(Tellico::Data::EntryPtr entry1_, Tellico::Data::EntryP
     if(res >= EntryComparison::ENTRY_PERFECT_MATCH) return res;
   }
   return res;
+}
+
+void Collection::imageChanged(const QString& oldValue_, const QString& newValue_) {
+  m_imagesToRemove.insert(oldValue_);
+  m_imagesToRemove.remove(newValue_);
+}
+
+QStringList Collection::imagesToRemove() const {
+  return m_imagesToRemove.values();
 }
 
 Tellico::Data::ID Collection::getID() {

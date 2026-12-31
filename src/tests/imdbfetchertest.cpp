@@ -48,7 +48,6 @@ void ImdbFetcherTest::initTestCase() {
   Tellico::RegisterCollection<Tellico::Data::VideoCollection> registerVideo(Tellico::Data::Collection::Video, "video");
 
   m_config = KSharedConfig::openConfig(QString(), KConfig::SimpleConfig)->group(QStringLiteral("IMDB"));
-  m_config.writeEntry("Custom Fields", QStringLiteral("alttitle,imdb,imdb-rating,origtitle"));
 }
 
 void ImdbFetcherTest::init() {
@@ -60,6 +59,7 @@ void ImdbFetcherTest::testSnowyRiver() {
   m_config.writeEntry("Image Size", 1); // small
   Tellico::Fetch::FetchRequest request(Tellico::Data::Collection::Video, Tellico::Fetch::Title, QStringLiteral("The Man From Snowy River"));
   Tellico::Fetch::Fetcher::Ptr fetcher(new Tellico::Fetch::IMDBFetcher(this));
+  m_config.writeEntry("Custom Fields", QStringLiteral("alttitle,imdb,imdb-rating,origtitle"));
   fetcher->readConfig(m_config);
 
   Tellico::Data::EntryList results = DO_FETCH1(fetcher, request, 1);
@@ -75,7 +75,7 @@ void ImdbFetcherTest::testSnowyRiver() {
   QCOMPARE(entry->field("nationality"), QStringLiteral("Australia"));
   QCOMPARE(set(entry, "studio"), set("Cambridge Productions; Michael Edgley International; Snowy River Investment Pty. Ltd."));
   QCOMPARE(entry->field("running-time"), QStringLiteral("102"));
-  QCOMPARE(entry->field("audio-track"), QStringLiteral("Dolby"));
+  QCOMPARE(entry->field("audio-track"), QStringLiteral("Dolby Stereo"));
   QCOMPARE(entry->field("aspect-ratio"), QStringLiteral("2.35 : 1"));
   QCOMPARE(entry->field("color"), QStringLiteral("Color"));
   QCOMPARE(entry->field("language"), QStringLiteral("English"));
@@ -93,7 +93,7 @@ void ImdbFetcherTest::testSnowyRiver() {
   QVERIFY(!entry->field("plot").contains('>'));
   QVERIFY(!entry->field("cover").isEmpty());
   QVERIFY(!entry->field(QStringLiteral("cover")).contains(QLatin1Char('/')));
-  auto imageInfo = Tellico::ImageFactory::imageInfo(entry->field("cover"));
+  auto imageInfo = Tellico::ImageFactory::imageInfo(entry->field(QStringLiteral("cover")));
   QVERIFY(imageInfo.height() <= 256);
   QVERIFY(imageInfo.width() <= 256);
   QStringList altTitleList = Tellico::FieldFormat::splitTable(entry->field(QStringLiteral("alttitle")));
@@ -104,8 +104,9 @@ void ImdbFetcherTest::testSnowyRiver() {
 void ImdbFetcherTest::testSnowyRiverFr() {
   QLocale::setDefault(QLocale(QLocale::French, QLocale::France));
 
-  Tellico::Fetch::FetchRequest request(Tellico::Data::Collection::Video, Tellico::Fetch::Title, "The Man From Snowy River");
+  Tellico::Fetch::FetchRequest request(Tellico::Data::Collection::Video, Tellico::Fetch::Title, QStringLiteral("The Man From Snowy River"));
   Tellico::Fetch::Fetcher::Ptr fetcher(new Tellico::Fetch::IMDBFetcher(this));
+  m_config.writeEntry("Custom Fields", QStringLiteral("alttitle,imdb,imdb-rating"));
   fetcher->readConfig(m_config);
 
   Tellico::Data::EntryList results = DO_FETCH1(fetcher, request, 1);
@@ -122,14 +123,14 @@ void ImdbFetcherTest::testSnowyRiverFr() {
 //  QCOMPARE(entry->field("nationality"), QLatin1String("Australie"));
   QCOMPARE(entry->field("studio"), QLatin1String("Cambridge Productions; Michael Edgley International; Snowy River Investment Pty. Ltd."));
   QCOMPARE(entry->field("running-time"), QLatin1String("102"));
-  QCOMPARE(entry->field("audio-track"), QLatin1String("Dolby"));
+  QCOMPARE(entry->field("audio-track"), QLatin1String("Dolby Stereo"));
   QCOMPARE(entry->field("aspect-ratio"), QLatin1String("2.35 : 1"));
   QCOMPARE(entry->field("color"), QLatin1String("Color"));
 //  QCOMPARE(entry->field("language"), QLatin1String("Anglais"));
   QCOMPARE(entry->field("director"), QLatin1String("George Miller"));
   QCOMPARE(entry->field("certification"), QLatin1String("PG (USA)"));
   QCOMPARE(set(entry->field("writer")), set(QLatin1String("Cul Cullen; A.B. 'Banjo' Paterson; John Dixon")));
-  QStringList castList = Tellico::FieldFormat::splitTable(entry->field("cast"));
+  QStringList castList = Tellico::FieldFormat::splitTable(entry->field(QStringLiteral("cast")));
   QCOMPARE(castList.at(0), QLatin1String("Tom Burlinson::Jim Craig"));
   QCOMPARE(entry->field("imdb"), QLatin1String("https://www.imdb.com/title/tt0084296/"));
   QVERIFY(!entry->field("imdb-rating").isEmpty());
@@ -144,8 +145,9 @@ void ImdbFetcherTest::testPacteDesLoupsEn() {
   m_config.writeEntry("Custom Locale", "en_US");
   QLocale::setDefault(QLocale(QLocale::French, QLocale::France));
 
-  Tellico::Fetch::FetchRequest request(Tellico::Data::Collection::Video, Tellico::Fetch::Title, "Pacte des Loups");
+  Tellico::Fetch::FetchRequest request(Tellico::Data::Collection::Video, Tellico::Fetch::Title, QStringLiteral("Pacte des Loups"));
   Tellico::Fetch::Fetcher::Ptr fetcher(new Tellico::Fetch::IMDBFetcher(this));
+  m_config.writeEntry("Custom Fields", QStringLiteral("alttitle,imdb,imdb-rating,origtitle"));
   fetcher->readConfig(m_config);
 
   Tellico::Data::EntryList results = DO_FETCH1(fetcher, request, 1);
@@ -161,6 +163,7 @@ void ImdbFetcherTest::testPacteDesLoupsEn() {
 void ImdbFetcherTest::testAsterix() {
   Tellico::Fetch::FetchRequest request(Tellico::Data::Collection::Video, Tellico::Fetch::Title, QStringLiteral("Astérix aux jeux olympiques"));
   Tellico::Fetch::Fetcher::Ptr fetcher(new Tellico::Fetch::IMDBFetcher(this));
+  m_config.writeEntry("Custom Fields", QStringLiteral("alttitle,imdb,imdb-rating,origtitle"));
   fetcher->readConfig(m_config);
 
   Tellico::Data::EntryList results = DO_FETCH1(fetcher, request, 1);
@@ -172,7 +175,7 @@ void ImdbFetcherTest::testAsterix() {
 
   // title is returned in english
   QCOMPARE(entry->field("title"), QStringLiteral("Asterix at the Olympic Games"));
-  QCOMPARE(entry->field("origtitle"), QString::fromUtf8("Astérix aux jeux olympiques"));
+  QCOMPARE(entry->field("origtitle"), QString::fromUtf8("Astérix aux Jeux Olympiques"));
   QCOMPARE(set(entry, "director"), set(QString::fromUtf8("Thomas Langmann; Frédéric Forestier")));
   QCOMPARE(set(entry, "writer"), set(QString::fromUtf8("Franck Magnier; René Goscinny; Olivier Dazat; Alexandre Charlot; Thomas Langmann; Albert Uderzo")));
   QVERIFY(!entry->field("plot").isEmpty());
@@ -188,6 +191,8 @@ void ImdbFetcherTest::testAsterix() {
 void ImdbFetcherTest::testBodyDouble() {
   Tellico::Fetch::FetchRequest request(Tellico::Data::Collection::Video, Tellico::Fetch::Title, QStringLiteral("Body Double"));
   Tellico::Fetch::Fetcher::Ptr fetcher(new Tellico::Fetch::IMDBFetcher(this));
+  m_config.writeEntry("Custom Fields", QStringLiteral("allcertification"));
+  fetcher->readConfig(m_config);
 
   Tellico::Data::EntryList results = DO_FETCH1(fetcher, request, 1);
 
@@ -200,6 +205,11 @@ void ImdbFetcherTest::testBodyDouble() {
   QCOMPARE(entry->field("director"), QStringLiteral("Brian De Palma"));
   QCOMPARE(set(entry, "writer"), set("Brian De Palma; Robert J. Avrech"));
   QCOMPARE(entry->field("producer"), QStringLiteral("Brian De Palma; Howard Gottfried"));
+  QCOMPARE(entry->field("certification"), QStringLiteral("R (USA)"));
+  QStringList allCertList = Tellico::FieldFormat::splitTable(entry->field(QStringLiteral("allcertification")));
+  QVERIFY(!allCertList.isEmpty());
+  QVERIFY(allCertList.contains(QString::fromUtf8("16 (Argentina)")));
+  QVERIFY(allCertList.contains(QString::fromUtf8("16 (West Germany)")));
 }
 
 // https://bugs.kde.org/show_bug.cgi?id=249096
@@ -234,8 +244,7 @@ void ImdbFetcherTest::testOkunen() {
   QCOMPARE(results.size(), 1);
   Tellico::Data::EntryPtr entry = results.at(0);
 
-  // if the settings included origtitle, then the title would be "Big Bang Love, Juvenile A"
-  QCOMPARE(entry->field("title"), QStringLiteral("46-okunen no koi"));
+  QCOMPARE(entry->field("title"), QStringLiteral("Big Bang Love, Juvenile A"));
   QCOMPARE(entry->field("origtitle"), QString());
   QCOMPARE(entry->field("year"), QStringLiteral("2006"));
   QCOMPARE(entry->field("genre"), QStringLiteral("Drama; Fantasy"));
@@ -249,8 +258,6 @@ void ImdbFetcherTest::testOkunen() {
   QVERIFY(!entry->field(QStringLiteral("cover")).contains(QLatin1Char('/')));
   QStringList altTitleList = Tellico::FieldFormat::splitTable(entry->field(QStringLiteral("alttitle")));
   QVERIFY(altTitleList.contains(QStringLiteral("Big Bang Love, Juvenile A")));
-  // return the custom fields setting to what the other tests use
-  m_config.writeEntry("Custom Fields", QStringLiteral("alttitle,imdb,imdb-rating,origtitle"));
 }
 
 // https://bugs.kde.org/show_bug.cgi?id=314113
@@ -313,20 +320,20 @@ void ImdbFetcherTest::testFirefly() {
   QVERIFY(entry->field("writer").contains(QStringLiteral("Joss Whedon")));
   QVERIFY(entry->field("writer").contains(QStringLiteral("Cheryl Cain")));
   QCOMPARE(entry->field("composer"), QStringLiteral("Greg Edmonson"));
-  QCOMPARE(set(entry->field("genre")), set(QStringLiteral("Adventure; Drama; Sci-Fi")));
+  QCOMPARE(set(entry->field("genre")), set(QStringLiteral("Adventure; Sci-Fi")));
   QVERIFY(entry->field("cast").startsWith(QStringLiteral("Nathan Fillion::Captain Malcolm 'Mal' Reynolds")));
   QVERIFY(!entry->field("cast").contains(QStringLiteral("episodes")));
   QStringList episodeList = Tellico::FieldFormat::splitTable(entry->field(QStringLiteral("episode")));
   QVERIFY(!episodeList.isEmpty());
   if(!episodeList.isEmpty()) QCOMPARE(episodeList.at(0), QStringLiteral("The Train Job::1::1"));
-  QVERIFY(entry->field("plot").startsWith(QStringLiteral("Five hundred")));
+  QVERIFY(entry->field("plot").startsWith(QStringLiteral("A renegade crew")));
 }
 
 void ImdbFetcherTest::testUpdate() {
   Tellico::Data::CollPtr coll(new Tellico::Data::VideoCollection(true));
   coll->addField(Tellico::Data::Field::createDefaultField(Tellico::Data::Field::ImdbField));
   Tellico::Data::EntryPtr emptyEntry(new Tellico::Data::Entry(coll));
-  emptyEntry->setField(QLatin1String("imdb"), QStringLiteral("https://www.imdb.com/title/tt0084296/"));
+  emptyEntry->setField(QStringLiteral("imdb"), QStringLiteral("https://www.imdb.com/title/tt0084296/"));
 
   m_config.writeEntry("Custom Fields", QStringLiteral("imdb,episode"));
   Tellico::Fetch::IMDBFetcher fetcher(this);

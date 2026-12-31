@@ -45,18 +45,6 @@ namespace Tellico {
   }
   class ImageDirectory;
 
-class StyleOptions {
-public:
-  QString fontFamily;
-  int fontSize;
-  QColor baseColor;
-  QColor textColor;
-  QColor highlightedBaseColor;
-  QColor highlightedTextColor;
-  QColor linkColor;
-  QString imgDir;
-};
-
 /**
  * @author Robby Stephenson
  */
@@ -132,7 +120,8 @@ public:
    * @return The image reference
    */
   static const Data::Image& imageById(const QString& id);
-  static bool hasLocalImage(const QString& id);
+  static bool hasImageInDir(const QString& id);
+  static bool hasImageInDirOrMemory(const QString& id);
   bool hasImageInMemory(const QString& id) const;
   // just used for testing
   bool hasNullImage(const QString& id) const;
@@ -150,17 +139,20 @@ public:
   // basically returns !imageById().isNull()
   static bool validImage(const QString& id);
 
+  /**
+   * Return a pixmap of given size for the image id, loading if necessary
+   */
   static QPixmap pixmap(const QString& id, int w, int h);
+  /**
+   * Return a cached pixmap if it exists, but do not attempt to load
+   */
+  static QPixmap cachedPixmap(const QString& id, int w, int h);
 
   /**
    * Clear the image cache and dict
    * if deleteTempDirectory = true, then clean the temp dir and remove all temporary image files
    */
   static void clean(bool deleteTempDirectory);
-  /**
-   * Creates the gradient images used in the entry view.
-   */
-  static void createStyleImages(int collectionType, const StyleOptions& options = StyleOptions());
 
   static void removeImage(const QString& id_, bool deleteImage);
   static StringSet imagesNotInCache();
@@ -172,7 +164,7 @@ public:
   static ImageFactory* self();
 
 Q_SIGNALS:
-  void imageAvailable(const QString& id);
+  void imageRequestFinished(const QString& id, bool available);
   void imageLocationMismatch();
 
 private Q_SLOTS:

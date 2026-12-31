@@ -378,9 +378,7 @@
 <warning>
 <para
 >De manera predeterminada, les imatges es desen al fitxer de dades de la col·lecció, mantenint tot el contingut en una sola ubicació. No obstant això, massa imatges faran que el &appname; s'alenteixi de manera significativa i que creï un fitxer de dades molt gran. Alternativament, el &appname; pot desar les imatges per separat, sigui a la carpeta <filename class="directory"
->$<envar
->KDEHOME</envar
->/share/apps/tellico/data/</filename
+>~/.local/share/tellico/data/</filename
 > o en una carpeta a la mateixa ubicació que el fitxer de dades. Carregar i desar fitxers de dades és molt més ràpid si les imatges s'emmagatzemen per separat, però els fitxers de dades ja no seran portables o es podran arxivar. Els fitxers de dades que ho contenen tot sempre es poden crear utilitzant l'element de menú <menuchoice
 ><guimenu
 >Fitxer</guimenu
@@ -836,7 +834,7 @@
 <para
 >Cada fila conté una regla de filtre única. Seleccioneu el camp a coincidir al primer quadre de la fila, i seleccioneu una regla de coincidència en el centre. Les regles poden fer coincidir valors que continguin una paraula determinada, o que siguin exactament iguals. També es pot utilitzar una expressió regular per a fer coincidir les entrades, en aquest cas el botó <guibutton
 >Edita...</guibutton
-> s'activarà per a editar l'expressió, si &kregexpeditor; està en el vostre ordinador. Finalment, la paraula o cadena a coincidir s'haurà d'introduir al quadre de text. Per als camps d'imatge, la mida de la imatge es pot utilitzar per a filtrar on el valor del filtre es compara amb la mida de la imatge més gran, sigui amplada o alçada. </para>
+> s'activarà per a editar l'expressió, si &kregexpeditor; està en el vostre ordinador. Finalment, la paraula o cadena a coincidir s'haurà d'introduir al quadre de text. Per als camps d'imatge, la mida de la imatge es pot utilitzar per a filtrar on el valor del filtre es compara amb la mida de la imatge més gran, sigui amplada o altura. </para>
 
 <para
 >Es poden utilitzar fins a vuit (8) regles en el filtre. Els botons <guibutton
@@ -894,12 +892,10 @@
 >El &appname; pot generar diversos informes sobre la vostra col·lecció actual. El <interface
 >diàleg Informes</interface
 > comprova totes les plantilles &xslt; en el camí de la instal·lació i a <filename class="directory"
->$<envar
->KDEHOME</envar
->/share/apps/tellico/report-templates/</filename
->. De manera que si en creeu de noves, i es troben automàticament, seran incloses com a opcions en el <interface
+>~/.local/share/tellico/report-templates/</filename
+>. De manera que si en creeu de noves, i es troben automàticament i s'inclouen com a opcions en el <interface
 >diàleg Informes</interface
->. Alguns informes complexos poden trigar una mica més de temps a generar-se per a col·leccions grans. </para>
+>. Alguns informes complexos poden trigar una mica més de temps a generar-se en col·leccions grans. </para>
 
 <para
 >Les plantilles que s'instal·len amb el &appname; inclouen una llista de sols títols, la vista predeterminada de columna, una vista de grup, un resum de tots els grups i els valors més populars en aquests grups, un informe de préstecs, i un ampli informe amb les imatges de la portada. Seleccioneu la plantilla desitjada i feu clic al botó <guibutton
@@ -1008,7 +1004,7 @@
 
 <tip>
 <para
->Si hi ha més d'un camp amb format com un nom, després s'afegirà a la col·lecció un grup addicional anomenat «Persones», permetent que els autors i editors s'ordenin o imprimeixin junts, per exemple. </para>
+>Si hi ha més d'un camp amb format com un nom, després s'afegirà a la col·lecció un grup addicional anomenat «Persones», això permet que els autors i editors s'ordenin o imprimeixin junts, per exemple. </para>
 </tip>
 
 <tip>

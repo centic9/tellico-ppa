@@ -39,7 +39,7 @@
 
 #include <QTest>
 
-QTEST_GUILESS_MAIN( UPCItemDbFetcherTest )
+QTEST_MAIN( UPCItemDbFetcherTest )
 
 UPCItemDbFetcherTest::UPCItemDbFetcherTest() : AbstractFetcherTest() {
 }
@@ -69,7 +69,7 @@ void UPCItemDbFetcherTest::testFightClub() {
   Tellico::Data::EntryPtr entry = results.at(0);
   QVERIFY(entry);
 
-  QCOMPARE(entry->field(QStringLiteral("title")), QStringLiteral("Fight Club"));
+  QCOMPARE(entry->field(QStringLiteral("title")), QStringLiteral("Mill Creek - Fight Club"));
 //  QCOMPARE(entry->field(QStringLiteral("year")), QStringLiteral("1999"));
   QCOMPARE(entry->field(QStringLiteral("barcode")), QStringLiteral("024543617907"));
   QCOMPARE(entry->field(QStringLiteral("medium")), QStringLiteral("Blu-ray"));
@@ -91,8 +91,8 @@ void UPCItemDbFetcherTest::testCatan() {
   Tellico::Data::EntryPtr entry = results.at(0);
   QVERIFY(entry);
 
-  QCOMPARE(entry->field(QStringLiteral("title")), QStringLiteral("Settlers of Catan Board Game"));
-  QCOMPARE(entry->field(QStringLiteral("publisher")), QStringLiteral("Catan Studio"));
+  QCOMPARE(entry->field(QStringLiteral("title")), QStringLiteral("Catan Family Strategy Board Game: 5th Edition for Ages 10 and up from Asmodee"));
+  QCOMPARE(entry->field(QStringLiteral("publisher")), QStringLiteral("Asmodee"));
   QVERIFY(!entry->field(QStringLiteral("cover")).isEmpty());
   QVERIFY(!entry->field(QStringLiteral("cover")).contains(QLatin1Char('/')));
   QVERIFY(!entry->field(QStringLiteral("description")).isEmpty());
@@ -163,4 +163,17 @@ void UPCItemDbFetcherTest::testGTA4() {
 //  QVERIFY(!entry->field(QStringLiteral("cover")).isEmpty());
 //  QVERIFY(!entry->field(QStringLiteral("cover")).contains(QLatin1Char('/')));
   QVERIFY(!entry->field(QStringLiteral("description")).isEmpty());
+}
+
+void UPCItemDbFetcherTest::testMultiple() {
+  Tellico::Fetch::FetchRequest request(Tellico::Data::Collection::Video, Tellico::Fetch::UPC,
+                                       QStringLiteral("024543617907; 024543781080"));
+  Tellico::Fetch::Fetcher::Ptr fetcher(new Tellico::Fetch::UPCItemDbFetcher(this));
+
+  Tellico::Data::EntryList results = DO_FETCH(fetcher, request);
+
+  QCOMPARE(results.size(), 2);
+
+  Tellico::Data::EntryPtr entry = results.at(0);
+  QVERIFY(entry);
 }

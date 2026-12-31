@@ -31,27 +31,22 @@
 #include "../entry.h"
 #include "../images/imagefactory.h"
 
-#include <KConfigGroup>
+#include <KSharedConfig>
 
 #include <QTest>
 
 QTEST_GUILESS_MAIN( IGDBFetcherTest )
 
-IGDBFetcherTest::IGDBFetcherTest() : AbstractFetcherTest()
-    , m_config(QFINDTESTDATA("tellicotest.config"), KConfig::SimpleConfig) {
+IGDBFetcherTest::IGDBFetcherTest() : AbstractFetcherTest() {
 }
 
 void IGDBFetcherTest::initTestCase() {
   Tellico::ImageFactory::init();
-  m_hasConfigFile = QFile::exists(QFINDTESTDATA("tellicotest.config"));
 }
 
 void IGDBFetcherTest::testKeyword() {
-  const QString groupName = QStringLiteral("IGDB");
-  if(!m_hasConfigFile || !m_config.hasGroup(groupName)) {
-    QSKIP("This test requires a config file with IGDB settings.", SkipAll);
-  }
-  KConfigGroup cg(&m_config, groupName);
+  KConfigGroup cg = KSharedConfig::openConfig(QString(), KConfig::SimpleConfig)->group(QStringLiteral("tvmaze"));
+  cg.writeEntry("Custom Fields", QStringLiteral("igdb,pegi,screenshot"));
 
   Tellico::Fetch::FetchRequest request(Tellico::Data::Collection::Game, Tellico::Fetch::Keyword,
                                        QStringLiteral("Zelda Twilight Princess"));
@@ -65,7 +60,7 @@ void IGDBFetcherTest::testKeyword() {
   // want the Wii version
   Tellico::Data::EntryPtr entry;
   foreach(Tellico::Data::EntryPtr e, results) {
-    if(e->field("platform") == QStringLiteral("Nintendo Wii")) {
+    if(e->field(QStringLiteral("platform")) == QStringLiteral("Nintendo Wii")) {
       entry = e;
       break;
     }
@@ -77,7 +72,7 @@ void IGDBFetcherTest::testKeyword() {
   QCOMPARE(entry->field("platform"), QStringLiteral("Nintendo Wii"));
   QCOMPARE(entry->field("certification"), QStringLiteral("Teen"));
   QCOMPARE(entry->field("pegi"), QStringLiteral("PEGI 12"));
-  QCOMPARE(entry->field("genre"), QStringLiteral("Role-playing (RPG); Adventure"));
+  QCOMPARE(entry->field("genre"), QStringLiteral("Puzzle; Adventure"));
   QCOMPARE(entry->field("publisher"), QStringLiteral("Nintendo"));
   QCOMPARE(entry->field("developer"), QStringLiteral("Nintendo EAD Software Development Group No.3"));
   QCOMPARE(entry->field("igdb"), QStringLiteral("https://www.igdb.com/games/the-legend-of-zelda-twilight-princess--1"));

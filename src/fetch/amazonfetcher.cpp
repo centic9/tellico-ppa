@@ -34,7 +34,7 @@
 #include "../field.h"
 #include "../fieldformat.h"
 #include "../utils/string_utils.h"
-#include "../utils/mapvalue.h"
+#include "../utils/objvalue.h"
 #include "../utils/isbnvalidator.h"
 #include "../gui/combobox.h"
 #include "../tellico_debug.h"
@@ -46,6 +46,7 @@
 #include <KAcceleratorManager>
 #include <KConfigGroup>
 #include <KJobWidgets>
+#include <KCountryFlagEmojiIconEngine>
 
 #include <QLineEdit>
 #include <QLabel>
@@ -54,7 +55,6 @@
 #include <QDir>
 #include <QTextStream>
 #include <QGridLayout>
-#include <QStandardPaths>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
@@ -289,7 +289,7 @@ void AmazonFetcher::doSearch() {
   // debugging check
   if(m_testResultsFile.isEmpty()) {
     QUrl u;
-    u.setScheme(QLatin1String("https"));
+    u.setScheme(QStringLiteral("https"));
     u.setHost(QString::fromUtf8(siteData(m_site).host));
     u.setPath(path);
     m_job = KIO::storedHttpPost(payload, u, KIO::HideProgressInfo);
@@ -318,7 +318,7 @@ void AmazonFetcher::stop() {
     m_job = nullptr;
   }
   m_started = false;
-  emit signalDone(this);
+  Q_EMIT signalDone(this);
 }
 
 void AmazonFetcher::slotComplete(KJob*) {
@@ -369,13 +369,13 @@ void AmazonFetcher::slotComplete(KJob*) {
     stop();
     return;
   }
-  QJsonObject resultObject = databject.value(QStringLiteral("SearchResult")).toObject();
+  QJsonObject resultObject = databject.value(QLatin1StringView("SearchResult")).toObject();
   if(resultObject.isEmpty()) {
-    resultObject = databject.value(QStringLiteral("ItemsResult")).toObject();
+    resultObject = databject.value(QLatin1StringView("ItemsResult")).toObject();
   }
 
   if(m_total == -1) {
-    int totalResults = resultObject.value(QStringLiteral("TotalResultCount")).toInt();
+    int totalResults = resultObject.value(QLatin1StringView("TotalResultCount")).toInt();
     if(totalResults > 0) {
       m_total = totalResults;
 //      myDebug() << "Total results is" << totalResults;
@@ -383,11 +383,11 @@ void AmazonFetcher::slotComplete(KJob*) {
   }
 
   QStringList errors;
-  QJsonValue errorValue = databject.value(QLatin1String("Errors"));
+  QJsonValue errorValue = databject.value(QLatin1StringView("Errors"));
   if(!errorValue.isNull()) {
     const auto errorArray = errorValue.toArray();
     for(const QJsonValue& error : errorArray) {
-      errors += error.toObject().value(QLatin1String("Message")).toString();
+      errors += error.toObject().value(QLatin1StringView("Message")).toString();
     }
   }
   if(!errors.isEmpty()) {
@@ -406,7 +406,7 @@ void AmazonFetcher::slotComplete(KJob*) {
     return;
   }
 
-  const auto itemsArray = resultObject.value(QLatin1String("Items")).toArray();
+  const auto itemsArray = resultObject.value(QLatin1StringView("Items")).toArray();
   for(const QJsonValue& item : itemsArray) {
     if(m_numResults >= m_limit) {
       break;
@@ -421,7 +421,7 @@ void AmazonFetcher::slotComplete(KJob*) {
     // special case book author
     // amazon is really bad about not putting spaces after periods
     if(coll->type() == Data::Collection::Book) {
-      static const QRegularExpression rx(QLatin1String("\\.([^\\s])"));
+      static const QRegularExpression rx(QStringLiteral("\\.([^\\s])"));
       QStringList values = FieldFormat::splitValue(entry->field(QStringLiteral("author")));
       for(QStringList::Iterator it = values.begin(); it != values.end(); ++it) {
         (*it).replace(rx, QStringLiteral(". \\1"));
@@ -431,7 +431,7 @@ void AmazonFetcher::slotComplete(KJob*) {
 
     // UK puts the year in the title for some reason
     if(m_site == UK && coll->type() == Data::Collection::Video) {
-      static const QRegularExpression rx(QLatin1String("\\[(\\d{4})\\]"));
+      static const QRegularExpression rx(QStringLiteral("\\[(\\d{4})\\]"));
       const QString titleString(QStringLiteral("title"));
       QString t = entry->field(titleString);
       auto match = rx.match(t);
@@ -448,7 +448,7 @@ void AmazonFetcher::slotComplete(KJob*) {
 //    myDebug() << entry->title();
     FetchResult* r = new FetchResult(this, entry);
     m_entries.insert(r->uid, entry);
-    emit signalResultFound(r);
+    Q_EMIT signalResultFound(r);
     ++m_numResults;
   }
 
@@ -870,9 +870,9 @@ Tellico::Data::CollPtr AmazonFetcher::createCollection() {
 }
 
 void AmazonFetcher::populateEntry(Data::EntryPtr entry_, const QJsonObject& info_) {
-  QVariantMap itemMap = info_.value(QLatin1String("ItemInfo")).toObject().toVariantMap();
-  entry_->setField(QStringLiteral("title"), mapValue(itemMap, "Title", "DisplayValue"));
-  const QString isbn = mapValue(itemMap, "ExternalIds", "ISBNs", "DisplayValues");
+  const auto itemMap = info_.value(QLatin1StringView("ItemInfo")).toObject();
+  entry_->setField(QStringLiteral("title"), objValue(itemMap, "Title", "DisplayValue"));
+  const QString isbn = objValue(itemMap, "ExternalIds", "ISBNs", "DisplayValues");
   if(!isbn.isEmpty()) {
     // could be duplicate isbn10 and isbn13 values
     QStringList isbns = FieldFormat::splitValue(isbn, FieldFormat::StringSplit);
@@ -887,12 +887,12 @@ void AmazonFetcher::populateEntry(Data::EntryPtr entry_, const QJsonObject& info
   }
 
   QStringList actors, artists, authors, illustrators, publishers;
-  QVariantMap byLineMap = itemMap.value(QLatin1String("ByLineInfo")).toMap();
-  QVariantList contribArray = byLineMap.value(QLatin1String("Contributors")).toList();
-  foreach(const QVariant& v, contribArray) {
-    const QVariantMap contribMap = v.toMap();
-    const QString role = contribMap.value(QLatin1String("Role")).toString();
-    const QString name = contribMap.value(QLatin1String("Name")).toString();
+  const auto byLineMap = itemMap[QLatin1StringView("ByLineInfo")].toObject();
+  const auto contribArray = byLineMap[QLatin1String("Contributors")].toArray();
+  for(const auto& v : contribArray) {
+    const auto contribMap = v.toObject();
+    const QString role = objValue(contribMap, "Role");
+    const QString name = objValue(contribMap, "Name");
     if(role == QLatin1String("Actor")) {
       actors += name;
     } else if(role == QLatin1String("Artist")) {
@@ -909,9 +909,7 @@ void AmazonFetcher::populateEntry(Data::EntryPtr entry_, const QJsonObject& info
   if(collectionType() == Data::Collection::Book ||
      collectionType() == Data::Collection::Bibtex ||
      collectionType() == Data::Collection::ComicBook) {
-    const QString manufacturer = byLineMap.value(QLatin1String("Manufacturer")).toMap()
-                                          .value(QLatin1String("DisplayValue")).toString();
-    publishers += manufacturer;
+    publishers += objValue(byLineMap, "Manufacturer", "DisplayValue");
   }
 
   actors.removeDuplicates();
@@ -936,19 +934,19 @@ void AmazonFetcher::populateEntry(Data::EntryPtr entry_, const QJsonObject& info
     entry_->setField(QStringLiteral("publisher"), publishers.join(FieldFormat::delimiterString()));
   }
 
-  QVariantMap contentMap = itemMap.value(QLatin1String("ContentInfo")).toMap();
-  entry_->setField(QStringLiteral("edition"), mapValue(contentMap, "Edition", "DisplayValue"));
-  entry_->setField(QStringLiteral("pages"), mapValue(contentMap, "PagesCount", "DisplayValue"));
-  const QString pubDate = mapValue(contentMap, "PublicationDate", "DisplayValue");
+  const auto contentMap = itemMap[QLatin1StringView("ContentInfo")].toObject();
+  entry_->setField(QStringLiteral("edition"), objValue(contentMap, "Edition", "DisplayValue"));
+  entry_->setField(QStringLiteral("pages"), objValue(contentMap, "PagesCount", "DisplayValue"));
+  const QString pubDate = objValue(contentMap, "PublicationDate", "DisplayValue");
   if(!pubDate.isEmpty()) {
     entry_->setField(QStringLiteral("pub_year"), pubDate.left(4));
   }
-  QVariantList langArray = itemMap.value(QLatin1String("ContentInfo")).toMap()
-                                  .value(QStringLiteral("Languages")).toMap()
-                                  .value(QStringLiteral("DisplayValues")).toList();
+  const auto langArray = itemMap[QLatin1StringView("ContentInfo")]
+                                [QLatin1StringView("Languages")]
+                                [QLatin1StringView("DisplayValues")].toArray();
   QStringList langs;
-  foreach(const QVariant& v, langArray) {
-    langs += mapValue(v.toMap(), "DisplayValue");
+  for(const auto& v : langArray) {
+    langs += objValue(v.toObject(), "DisplayValue");
   }
   langs.removeDuplicates();
   langs.removeAll(QString());
@@ -957,43 +955,43 @@ void AmazonFetcher::populateEntry(Data::EntryPtr entry_, const QJsonObject& info
   if(collectionType() == Data::Collection::Book ||
      collectionType() == Data::Collection::Bibtex ||
      collectionType() == Data::Collection::ComicBook) {
-    QVariantMap classificationsMap = itemMap.value(QLatin1String("Classifications")).toMap();
-    QString binding = mapValue(classificationsMap, "Binding", "DisplayValue");
+    const auto classificationsMap = itemMap[QLatin1StringView("Classifications")].toObject();
+    QString binding = objValue(classificationsMap, "Binding", "DisplayValue");
     if(binding.isEmpty()) {
-      QVariantMap technicalMap = itemMap.value(QLatin1String("TechnicalInfo")).toMap();
-      binding = mapValue(technicalMap, "Formats", "DisplayValues");
+      const auto technicalMap = itemMap[QLatin1StringView("TechnicalInfo")].toObject();
+      binding = objValue(technicalMap, "Formats", "DisplayValues");
     }
-    if(binding.contains(QStringLiteral("Paperback")) && binding != QStringLiteral("Trade Paperback")) {
+    if(binding.contains(QLatin1StringView("Paperback")) && binding != QLatin1StringView("Trade Paperback")) {
       binding = i18n("Paperback");
-    } else if(binding.contains(QStringLiteral("Hard"))) { // could be Hardcover or Hardback
+    } else if(binding.contains(QLatin1StringView("Hard"))) { // could be Hardcover or Hardback
       binding = i18n("Hardback");
     }
     entry_->setField(QStringLiteral("binding"), binding);
   }
 
-  QVariantMap imagesMap = info_.value(QLatin1String("Images")).toObject().toVariantMap();
+  const auto imagesMap = info_[QLatin1StringView("Images")].toObject();
   switch(m_imageSize) {
     case SmallImage:
-      entry_->setField(QStringLiteral("small-image"), mapValue(imagesMap, "Primary", "Small", "URL"));
+      entry_->setField(QStringLiteral("small-image"), objValue(imagesMap, "Primary", "Small", "URL"));
       break;
     case MediumImage:
-      entry_->setField(QStringLiteral("medium-image"), mapValue(imagesMap, "Primary", "Medium", "URL"));
+      entry_->setField(QStringLiteral("medium-image"), objValue(imagesMap, "Primary", "Medium", "URL"));
       break;
     case LargeImage:
-      entry_->setField(QStringLiteral("large-image"), mapValue(imagesMap, "Primary", "Large", "URL"));
+      entry_->setField(QStringLiteral("large-image"), objValue(imagesMap, "Primary", "Large", "URL"));
       break;
     case NoImage:
       break;
   }
 
   if(optionalFields().contains(QStringLiteral("amazon"))) {
-    entry_->setField(QStringLiteral("amazon"), mapValue(info_.toVariantMap(), "DetailPageURL"));
+    entry_->setField(QStringLiteral("amazon"), objValue(info_, "DetailPageURL"));
   }
 }
 
 void AmazonFetcher::parseTitle(Tellico::Data::EntryPtr entry_) {
   // assume that everything in brackets or parentheses is extra
-  static const QRegularExpression rx(QLatin1String("[\\(\\[](.*?)[\\)\\]]"));
+  static const QRegularExpression rx(QStringLiteral("[\\(\\[](.*?)[\\)\\]]"));
   QString title = entry_->field(QStringLiteral("title"));
   int pos = 0;
   QRegularExpressionMatch match = rx.match(title, pos);
@@ -1012,46 +1010,46 @@ bool AmazonFetcher::parseTitleToken(Tellico::Data::EntryPtr entry_, const QStrin
 //  myDebug() << "title token:" << token_;
   // if res = true, then the token gets removed from the title
   bool res = false;
-  if(token_.indexOf(QLatin1String("widescreen"), 0, Qt::CaseInsensitive) > -1 ||
-     token_.indexOf(i18n("Widescreen"), 0, Qt::CaseInsensitive) > -1) {
+  if(token_.contains(QLatin1StringView("widescreen"), Qt::CaseInsensitive) ||
+     token_.contains(i18n("Widescreen"), Qt::CaseInsensitive)) {
     entry_->setField(QStringLiteral("widescreen"), QStringLiteral("true"));
     // res = true; leave it in the title
-  } else if(token_.indexOf(QLatin1String("full screen"), 0, Qt::CaseInsensitive) > -1) {
+  } else if(token_.contains(QLatin1StringView("full screen"), Qt::CaseInsensitive)) {
     // skip, but go ahead and remove from title
     res = true;
-  } else if(token_.indexOf(QLatin1String("import"), 0, Qt::CaseInsensitive) > -1) {
+  } else if(token_.contains(QLatin1StringView("import"), Qt::CaseInsensitive)) {
     // skip, but go ahead and remove from title
     res = true;
   }
-  if(token_.indexOf(QLatin1String("blu-ray"), 0, Qt::CaseInsensitive) > -1) {
+  if(token_.contains(QLatin1StringView("blu-ray"), Qt::CaseInsensitive)) {
     entry_->setField(QStringLiteral("medium"), i18n("Blu-ray"));
     res = true;
-  } else if(token_.indexOf(QLatin1String("hd dvd"), 0, Qt::CaseInsensitive) > -1) {
+  } else if(token_.contains(QLatin1StringView("hd dvd"), Qt::CaseInsensitive)) {
     entry_->setField(QStringLiteral("medium"), i18n("HD DVD"));
     res = true;
-  } else if(token_.indexOf(QLatin1String("vhs"), 0, Qt::CaseInsensitive) > -1) {
+  } else if(token_.contains(QLatin1StringView("vhs"), Qt::CaseInsensitive)) {
     entry_->setField(QStringLiteral("medium"), i18n("VHS"));
     res = true;
   }
-  if(token_.indexOf(QLatin1String("director's cut"), 0, Qt::CaseInsensitive) > -1 ||
-     token_.indexOf(i18n("Director's Cut"), 0, Qt::CaseInsensitive) > -1) {
+  if(token_.contains(QLatin1StringView("director's cut"), Qt::CaseInsensitive) ||
+     token_.contains(i18n("Director's Cut"), Qt::CaseInsensitive)) {
     entry_->setField(QStringLiteral("directors-cut"), QStringLiteral("true"));
     // res = true; leave it in the title
   }
   const QString tokenLower = token_.toLower();
-  if(tokenLower == QLatin1String("ntsc")) {
+  if(tokenLower == QLatin1StringView("ntsc")) {
     entry_->setField(QStringLiteral("format"), i18n("NTSC"));
     res = true;
   }
-  if(tokenLower == QLatin1String("dvd")) {
+  if(tokenLower == QLatin1StringView("dvd")) {
     entry_->setField(QStringLiteral("medium"), i18n("DVD"));
     res = true;
   }
-  if(token_.indexOf(QLatin1String("series"), 0, Qt::CaseInsensitive) > -1) {
+  if(token_.contains(QLatin1StringView("series"), Qt::CaseInsensitive)) {
     entry_->setField(QStringLiteral("series"), token_);
     res = true;
   }
-  static const QRegularExpression regionRx(QLatin1String("Region [1-9]"));
+  static const QRegularExpression regionRx(QStringLiteral("Region [1-9]"));
   QRegularExpressionMatch match = regionRx.match(token_);
   if(match.hasMatch()) {
     entry_->setField(QStringLiteral("region"), i18n(match.captured().toUtf8().constData()));
@@ -1131,8 +1129,7 @@ AmazonFetcher::ConfigWidget::ConfigWidget(QWidget* parent_, const AmazonFetcher*
   m_siteCombo = new GUI::ComboBox(optionsWidget());
   for(int i = 0; i < XX; ++i) {
     const AmazonFetcher::SiteData& siteData = AmazonFetcher::siteData(i);
-    QIcon icon(QStandardPaths::locate(QStandardPaths::GenericDataLocation,
-                                      QStringLiteral("kf5/locale/countries/%1/flag.png").arg(siteData.country)));
+    QIcon icon(new KCountryFlagEmojiIconEngine(siteData.country));
     m_siteCombo->addItem(icon, siteData.countryName, i);
     m_siteCombo->model()->sort(0);
   }
@@ -1216,5 +1213,5 @@ QString AmazonFetcher::ConfigWidget::preferredName() const {
 }
 
 void AmazonFetcher::ConfigWidget::slotSiteChanged() {
-  emit signalName(preferredName());
+  Q_EMIT signalName(preferredName());
 }

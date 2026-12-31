@@ -65,6 +65,10 @@ QString BibtexExporter::fileFilter() const {
   return i18n("Bibtex Files") + QLatin1String(" (*.bib)") + QLatin1String(";;") + i18n("All Files") + QLatin1String(" (*)");
 }
 
+QString BibtexExporter::defaultFileExtension() const {
+  return QStringLiteral(".bib");
+}
+
 bool BibtexExporter::exec() {
   const QString text = this->text();
   return text.isEmpty() ? false : FileHandler::writeTextURL(url(), text, options() & ExportUTF8, options() & Export::ExportForce);
@@ -168,7 +172,7 @@ QString BibtexExporter::text() {
     } else {
       // check crossrefs, only counts for non-empty keys
       // if this entry is crossref'd, add it to the list, and skip it
-      if(hasCrossRefs && crossRefKeys.has(key)) {
+      if(hasCrossRefs && crossRefKeys.contains(key)) {
         crossRefs.append(entryIt);
         continue;
       }
@@ -176,7 +180,7 @@ QString BibtexExporter::text() {
 
     newKey = key;
     char c = 'a';
-    while(usedKeys.has(newKey)) {
+    while(usedKeys.contains(newKey)) {
       // duplicate found!
       newKey = key + QLatin1Char(c);
       ++c;
@@ -194,7 +198,7 @@ QString BibtexExporter::text() {
     key = entryIt->field(keyField);
     newKey = key;
     char c = 'a';
-    while(usedKeys.has(newKey)) {
+    while(usedKeys.contains(newKey)) {
       // duplicate found!
       newKey = key + QLatin1Char(c);
       ++c;
@@ -295,7 +299,7 @@ void BibtexExporter::saveOptions(KSharedConfigPtr config_) {
 
 void BibtexExporter::writeEntryText(QString& text_, const Tellico::Data::FieldList& fields_, const Tellico::Data::Entry& entry_,
                                     const QString& type_, const QString& key_) {
-  static const QRegularExpression numberRx(QLatin1String("^\\d+$"));
+  static const QRegularExpression numberRx(QStringLiteral("^\\d+$"));
   const QStringList macros = static_cast<const Data::BibtexCollection*>(collection().data())->macroList().keys();
   const QString bibtex = QStringLiteral("bibtex");
   const QString bibtexSep = QStringLiteral("bibtex-separator");
@@ -306,7 +310,7 @@ void BibtexExporter::writeEntryText(QString& text_, const Tellico::Data::FieldLi
   FieldFormat::Request format = (options() & Export::ExportFormatted ?
                                                 FieldFormat::ForceFormat :
                                                 FieldFormat::AsIsFormat);
-  static const QRegularExpression stripHTML(QLatin1String("<.*?>"));
+  static const QRegularExpression stripHTML(QStringLiteral("<.*?>"));
   foreach(Data::FieldPtr fIt, fields_) {
     value = entry_.formattedField(fIt, format);
     if(value.isEmpty()) {
@@ -327,7 +331,7 @@ void BibtexExporter::writeEntryText(QString& text_, const Tellico::Data::FieldLi
       // strip HTML from bibtex export
       value.remove(stripHTML);
     } else if(fIt->property(bibtex) == QLatin1String("pages")) {
-      static const QRegularExpression rx(QLatin1String("(\\d)-(\\d)"));
+      static const QRegularExpression rx(QStringLiteral("(\\d)-(\\d)"));
       QRegularExpressionMatch m = rx.match(value);
       for(int pos = m.capturedStart(); pos > -1; pos = m.capturedStart()) {
         value.replace(pos, 3, m.captured(1) + QLatin1String("--") + m.captured(2));

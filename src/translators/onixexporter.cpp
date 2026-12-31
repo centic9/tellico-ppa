@@ -50,7 +50,8 @@
 
 using Tellico::Export::ONIXExporter;
 
-ONIXExporter::ONIXExporter(Tellico::Data::CollPtr coll_) : Tellico::Export::Exporter(coll_),
+ONIXExporter::ONIXExporter(Tellico::Data::CollPtr coll_, const QUrl& baseUrl_)
+  : Tellico::Export::Exporter(coll_, baseUrl_),
     m_handler(nullptr),
     m_xsltFile(QStringLiteral("tellico2onix.xsl")),
     m_includeImages(true),
@@ -71,6 +72,10 @@ QString ONIXExporter::fileFilter() const {
   return i18n("Zip Files") + QLatin1String(" (*.zip)") + QLatin1String(";;") + i18n("All Files") + QLatin1String(" (*)");
 }
 
+QString ONIXExporter::defaultFileExtension() const {
+  return QStringLiteral(".zip");
+}
+
 bool ONIXExporter::exec() {
   Data::CollPtr coll = collection();
   if(!coll) {
@@ -83,7 +88,10 @@ bool ONIXExporter::exec() {
   QBuffer buf(&data);
 
   KZip zip(&buf);
-  zip.open(QIODevice::WriteOnly);
+  if(!zip.open(QIODevice::WriteOnly)) {
+    myDebug() << "Failed to open zip archive";
+    return false;
+  }
   zip.writeFile(QStringLiteral("onix.xml"), xml);
 
   // use a dict for fast random access to keep track of which images were written to the file
@@ -93,7 +101,7 @@ bool ONIXExporter::exec() {
     foreach(Data::EntryPtr entry, entries()) {
       const QString entryCover = entry->field(cover);
       const auto& img = ImageFactory::imageById(entryCover);
-      if(!img.isNull() && !imageSet.has(img.id())
+      if(!img.isNull() && !imageSet.contains(img.id())
          && (img.format() == "JPEG" || img.format() == "JPG" || img.format() == "GIF")) { /// onix only understands jpeg and gif
         QByteArray ba = img.byteArray();
         zip.writeFile(QLatin1String("images/") + entry->field(cover), ba);
@@ -150,7 +158,7 @@ QString ONIXExporter::text() {
   GUI::CursorSaver cs(Qt::WaitCursor);
 
   // now grab the XML
-  TellicoXMLExporter exporter(coll);
+  TellicoXMLExporter exporter(coll, baseUrl());
   exporter.setEntries(entries());
   exporter.setFields(fields());
   exporter.setIncludeImages(false); // do not include images in XML

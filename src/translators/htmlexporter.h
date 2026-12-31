@@ -58,31 +58,31 @@ Q_OBJECT
 friend class ::HtmlExporterTest;
 
 public:
-  HTMLExporter(Data::CollPtr coll);
+  HTMLExporter(Data::CollPtr coll, const QUrl& baseUrl);
   ~HTMLExporter();
 
   virtual bool exec() override;
   virtual void reset() override;
   virtual QString formatString() const override;
   virtual QString fileFilter() const override;
+  virtual QString defaultFileExtension() const override;
 
   virtual QWidget* widget(QWidget* parent) override;
   virtual void readOptions(KSharedConfigPtr) override;
   virtual void saveOptions(KSharedConfigPtr) override;
 
-  void setCollectionURL(const QUrl& url) { m_collectionURL = url; m_links.clear(); }
+  void setCollectionURL(const QUrl& url);
   void setXSLTFile(const QString& filename);
   void setEntryXSLTFile(const QString& filename);
-  void setPrintHeaders(bool printHeaders) { m_printHeaders = printHeaders; }
-  void setPrintGrouped(bool printGrouped) { m_printGrouped = printGrouped; }
-  void setMaxImageSize(int w, int h) { m_imageWidth = w; m_imageHeight = h; }
-  void setGroupBy(const QStringList& groupBy) { m_groupBy = groupBy; }
-  void setSortTitles(const QStringList& l)
-    { m_sort1 = l[0]; m_sort2 = l[1]; m_sort3 = l[2]; }
-  void setColumns(const QStringList& columns) { m_columns = columns; }
-  void setParseDOM(bool parseDOM) { m_parseDOM = parseDOM; reset(); }
-  void setExportEntryFiles(bool exportEntryFiles) { m_exportEntryFiles = exportEntryFiles; }
-  void setCustomHtml(const QString& html_) { m_customHtml = html_; }
+  void setPrintHeaders(bool printHeaders);
+  void setPrintGrouped(bool printGrouped);
+  void setMaxImageSize(int w, int h);
+  void setGroupBy(const QStringList& groupBy);
+  void setSortTitles(const QStringList& l);
+  void setColumns(const QStringList& columns);
+  void setParseDOM(bool parseDOM);
+  void setExportEntryFiles(bool exportEntryFiles);
+  void setCustomHtml(const QString& html_);
 
   QString text();
 
@@ -97,22 +97,21 @@ private:
   QString fileDirName() const;
 
   void parseDOM(_xmlNode* node);
+  QString handleLink(const xmlChar* link);
   QString handleLink(const QString& link);
-  const xmlChar* handleLink(const xmlChar* link);
-  QString analyzeInternalCSS(const QString& string);
-  const xmlChar* analyzeInternalCSS(const xmlChar* string);
+  QByteArray analyzeInternalCSS(const xmlChar* string);
   bool copyFiles();
   bool loadXSLTFile();
   void createDir();
 
   XSLTHandler* m_handler;
-  bool m_printHeaders : 1;
-  bool m_printGrouped : 1;
-  bool m_exportEntryFiles : 1;
-  bool m_cancelled : 1;
-  bool m_parseDOM : 1;
-  bool m_checkCreateDir : 1;
-  bool m_checkCommonFile : 1;
+  bool m_printHeaders;
+  bool m_printGrouped;
+  bool m_exportEntryFiles;
+  bool m_cancelled;
+  bool m_parseDOM;
+  bool m_checkCreateDir;
+  bool m_checkCommonFile;
   int m_imageWidth;
   int m_imageHeight;
 
@@ -122,6 +121,7 @@ private:
   QCheckBox* m_checkExportEntryFiles;
   QCheckBox* m_checkExportImages;
 
+  QUrl m_baseUrl;
   QUrl m_collectionURL;
   QString m_xsltFile;
   QString m_xsltFilePath;

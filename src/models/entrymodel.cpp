@@ -23,13 +23,13 @@
  ***************************************************************************/
 
 #include "entrymodel.h"
-#include "models.h"
 #include "../constants.h"
 #include "../collection.h"
 #include "../entry.h"
 #include "../field.h"
 #include "../images/image.h"
 #include "../images/imagefactory.h"
+#include "../constants.h"
 #include "../tellico_debug.h"
 
 namespace {
@@ -45,11 +45,10 @@ using Tellico::EntryModel;
 EntryModel::EntryModel(QObject* parent) : QAbstractItemModel(parent),
     m_imagesAreAvailable(true) {
   m_checkPix = QIcon::fromTheme(QStringLiteral("checkmark"), QIcon(QLatin1String(":/icons/checkmark")));
-  connect(ImageFactory::self(), &ImageFactory::imageAvailable, this, &EntryModel::refreshImage);
+  connect(ImageFactory::self(), &ImageFactory::imageRequestFinished, this, &EntryModel::refreshImage);
 }
 
-EntryModel::~EntryModel() {
-}
+EntryModel::~EntryModel() = default;
 
 int EntryModel::rowCount(const QModelIndex& index_) const {
   // valid indexes have no children/rows
@@ -186,10 +185,11 @@ QVariant EntryModel::data(const QModelIndex& index_, int role_) const {
       return QVariant::fromValue(field);
 
     case SaveStateRole:
-      if(!m_saveStates.contains(index_.row())) {
+      entry = this->entry(index_);
+      if(!entry || !m_saveStates.contains(entry->id())) {
         return NormalState;
       }
-      return m_saveStates.value(index_.row());
+      return m_saveStates.value(entry->id());
 
     case Qt::TextAlignmentRole:
       field = this->field(index_);
@@ -247,19 +247,27 @@ bool EntryModel::setData(const QModelIndex& index_, const QVariant& value_, int 
   if(!index_.isValid() || role_ != SaveStateRole) {
     return false;
   }
-  const int state = value_.toInt();
+  auto entry = this->entry(index_);
+  if(!entry) {
+    return false;
+  }
+  const auto state = static_cast<Tellico::SaveState>(value_.toInt());
   if(state == NormalState) {
-    m_saveStates.remove(index_.row());
+    m_saveStates.remove(entry->id());
   } else {
     Q_ASSERT(state == NewState || state == ModifiedState);
-    m_saveStates.insert(index_.row(), state);
+    m_saveStates.insert(entry->id(), state);
   }
-  emit dataChanged(index_, index_, QVector<int>() << SaveStateRole);
+  // indicate data changed for the whole row
+  Q_EMIT dataChanged(index(index_.row(), 0),
+                     index(index_.row(), m_fields.count()-1),
+                     {SaveStateRole});
   return true;
 }
 
 void EntryModel::clear() {
   beginResetModel();
+  m_requestedImages.clear();
   m_entries.clear();
   m_fields.clear();
   m_saveStates.clear();
@@ -267,34 +275,25 @@ void EntryModel::clear() {
 }
 
 void EntryModel::clearSaveState() {
-  // if there are many save states to be toggled, do a full model reset
-  if(m_saveStates.size() > SMALL_OPERATION_ENTRY_SIZE) {
-    beginResetModel();
-    m_saveStates.clear();
-    endResetModel();
-  } else {
-    QHashIterator<int, int> i(m_saveStates);
-    while(i.hasNext()) {
-      i.next();
-      // If the hash is modified while a QHashIterator is active, the QHashIterator
-      // will continue iterating over the original hash, ignoring the modified copy.
-      m_saveStates.remove(i.key());
-      QModelIndex idx1 = createIndex(i.key(), 0);
-      QModelIndex idx2 = createIndex(i.key(), m_fields.count() - 1);
-      emit dataChanged(idx1, idx2, QVector<int>() << SaveStateRole);
-    }
-  }
+  beginResetModel();
+  m_saveStates.clear();
+  endResetModel();
 }
 
 void EntryModel::setEntries(const Tellico::Data::EntryList& entries_) {
   // should never have entries without having fields first
   Q_ASSERT(!m_fields.isEmpty() || entries_.isEmpty());
   beginResetModel();
+  m_requestedImages.clear();
   m_entries = entries_;
   endResetModel();
 }
 
 void EntryModel::addEntries(const Tellico::Data::EntryList& entries_) {
+  if(entries_.isEmpty()) { // shouldn't ever happen
+    myWarning() << "adding empty entries list!";
+    return;
+  }
   beginInsertRows(QModelIndex(), m_entries.count(), m_entries.count() + entries_.count() - 1);
   m_entries += entries_;
   endInsertRows();
@@ -302,9 +301,10 @@ void EntryModel::addEntries(const Tellico::Data::EntryList& entries_) {
 
 void EntryModel::modifyEntries(const Tellico::Data::EntryList& entries_) {
   foreach(Data::EntryPtr entry, entries_) {
-    QModelIndex index = indexFromEntry(entry);
-    if(index.isValid()) {
-      emit dataChanged(index, index);
+    const int idx = m_entries.indexOf(entry);
+    if(idx >= 0 && !m_fields.isEmpty()) {
+      Q_EMIT dataChanged(index(idx, 0),
+                         index(idx, m_fields.count()-1));
     }
   }
 }
@@ -348,7 +348,7 @@ void EntryModel::setFields(const Tellico::Data::FieldList& fields_) {
 }
 
 void EntryModel::reorderFields(const Tellico::Data::FieldList& fields_) {
-  emit layoutAboutToBeChanged();
+  Q_EMIT layoutAboutToBeChanged();
   // update the persistent model indexes by building list of old index
   // and new if the columns are moved
   QModelIndexList oldPersistentList = persistentIndexList();
@@ -370,7 +370,7 @@ void EntryModel::reorderFields(const Tellico::Data::FieldList& fields_) {
   m_fields = fields_;
 
   changePersistentIndexList(fromList, toList);
-  emit layoutChanged();
+  Q_EMIT layoutChanged();
 }
 
 void EntryModel::addFields(const Tellico::Data::FieldList& fields_) {
@@ -385,7 +385,7 @@ void EntryModel::modifyField(Data::FieldPtr oldField_, Data::FieldPtr newField_)
   for(int i = 0; i < m_fields.count(); ++i) {
     if(m_fields.at(i)->name() == oldField_->name()) {
       m_fields.replace(i, newField_);
-      emit headerDataChanged(Qt::Horizontal, i, i);
+      Q_EMIT headerDataChanged(Qt::Horizontal, i, i);
       break;
     }
   }
@@ -406,6 +406,7 @@ void EntryModel::setImagesAreAvailable(bool available_) {
   if(m_imagesAreAvailable != available_) {
     beginResetModel();
     m_imagesAreAvailable = available_;
+    m_requestedImages.clear();
     endResetModel();
   }
 }
@@ -414,11 +415,18 @@ QVariant EntryModel::requestImage(Data::EntryPtr entry_, const QString& id_) con
   if(!m_imagesAreAvailable) {
     return QVariant();
   }
+
+  // try to load from pixmap cache first
+  QPixmap pix = ImageFactory::cachedPixmap(id_, MAX_ENTRY_ICON_SIZE, MAX_ENTRY_ICON_SIZE);
+  if(!pix.isNull()) {
+    return pix;
+  }
+
   // if it's not a local image, request that it be downloaded
   if(ImageFactory::self()->hasImageInMemory(id_)) {
-    const Data::Image& img = ImageFactory::imageById(id_);
-    if(!img.isNull()) {
-      return img.convertToPixmap();
+    pix = ImageFactory::pixmap(id_, MAX_ENTRY_ICON_SIZE, MAX_ENTRY_ICON_SIZE);
+    if(!pix.isNull()) {
+      return pix;
     }
   } else if(!m_requestedImages.contains(id_, entry_)) {
     m_requestedImages.insert(id_, entry_);
@@ -431,12 +439,23 @@ QVariant EntryModel::requestImage(Data::EntryPtr entry_, const QString& id_) con
   return icon.pixmap(sizes.last());
 }
 
-void EntryModel::refreshImage(const QString& id_) {
+void EntryModel::refreshImage(const QString& id_, bool available_) {
+  Data::EntryList entries;
   for(auto i = m_requestedImages.find(id_); i != m_requestedImages.end() && i.key() == id_; ++i) {
-    QModelIndex index = indexFromEntry(i.value());
-    if(index.isValid()) {
-      emit dataChanged(index, index);
+    entries += i.value();
+  }
+  // remove from request list _before_ emitting dataChanged in case the cache drops the image
+  m_requestedImages.remove(id_);
+  if(!available_) {
+    myLog() << "Image request failed:" << id_;
+    return;
+  }
+  for(const auto& entry : std::as_const(entries)) {
+    const int idx = m_entries.indexOf(entry);
+    if(idx >= 0 && !m_fields.isEmpty()) {
+      Q_EMIT dataChanged(index(idx, 0),
+                         index(idx, m_fields.count()-1),
+                         {Qt::DecorationRole, PrimaryImageRole});
     }
   }
-  m_requestedImages.remove(id_);
 }

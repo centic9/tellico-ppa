@@ -42,8 +42,10 @@
 using namespace Tellico;
 using Tellico::Export::TellicoZipExporter;
 
-TellicoZipExporter::TellicoZipExporter(Data::CollPtr coll) : Exporter(coll)
-    , m_includeImages(true), m_cancelled(false) {
+TellicoZipExporter::TellicoZipExporter(Data::CollPtr coll, const QUrl& baseUrl_)
+  : Exporter(coll, baseUrl_),
+    m_includeImages(true),
+    m_cancelled(false) {
 }
 
 QString TellicoZipExporter::formatString() const {
@@ -52,6 +54,10 @@ QString TellicoZipExporter::formatString() const {
 
 QString TellicoZipExporter::fileFilter() const {
   return i18n("Tellico Files") + QLatin1String(" (*.tc *.bc)") + QLatin1String(";;") + i18n("All Files") + QLatin1String(" (*)");
+}
+
+QString TellicoZipExporter::defaultFileExtension() const {
+  return QStringLiteral(".tc");
 }
 
 bool TellicoZipExporter::exec() {
@@ -67,7 +73,7 @@ bool TellicoZipExporter::exec() {
   connect(&item, &Tellico::ProgressItem::signalCancelled, this, &Tellico::Export::TellicoZipExporter::slotCancel);
   ProgressItem::Done done(this);
 
-  TellicoXMLExporter exp(coll);
+  TellicoXMLExporter exp(coll, baseUrl());
   exp.setEntries(entries());
   exp.setFields(fields());
   exp.setURL(url()); // needed in case of relative URL values
@@ -88,7 +94,9 @@ bool TellicoZipExporter::exec() {
   }
 
   KZip zip(&buf);
-  zip.open(QIODevice::WriteOnly);
+  if(!zip.open(QIODevice::WriteOnly)) {
+    return false;
+  }
   zip.writeFile(QStringLiteral("tellico.xml"), xml);
 
   if(m_includeImages) {
@@ -106,7 +114,7 @@ bool TellicoZipExporter::exec() {
       }
       foreach(Data::FieldPtr imageField, imageFields) {
         const QString id = entry->field(imageField);
-        if(id.isEmpty() || imageSet.has(id)) {
+        if(id.isEmpty() || imageSet.contains(id)) {
           continue;
         }
         const Data::ImageInfo& info = ImageFactory::imageInfo(id);

@@ -4,6 +4,7 @@ set(images_STAT_SRCS
     imagefactory.cpp
     imageinfo.cpp
     imagejob.cpp
+    image_utils.cpp
 )
 
 add_library(images STATIC ${images_STAT_SRCS})
@@ -12,10 +13,11 @@ target_link_libraries(images
     core
     config
     utils
-    KF${KF_MAJOR_VERSION}::KIOCore
-    KF${KF_MAJOR_VERSION}::Archive
-    KF${KF_MAJOR_VERSION}::GuiAddons
-    Qt${QT_MAJOR_VERSION}::Gui
+    KF6::KIOCore
+    KF6::Archive
+    KF6::GuiAddons
+    Qt6::Gui
+    Qt6::Concurrent
 )
 
 add_dependencies(images tellico_config)

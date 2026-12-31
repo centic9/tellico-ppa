@@ -51,7 +51,9 @@ Tellico::FilterPtr FilterParser::filter() {
       fieldText = token.mid(pos+1).trimmed();
       // check that the field name might be a title
       if(m_coll && !m_coll->hasField(fieldName)) {
-        fieldName = m_coll->fieldNameByTitle(fieldName);
+        // fall back to looking by title
+        auto f = m_coll->fieldByTitle(fieldName);
+        if(f) fieldName = f->name();
         // if there's no fieldName match, then use the whole string in the filter
         if(fieldName.isEmpty()) {
           fieldText = m_text;
@@ -69,7 +71,7 @@ Tellico::FilterPtr FilterParser::filter() {
 void FilterParser::parseToken(FilterPtr filter_, const QString& fieldName_, const QString& fieldText_) {
   // if the text contains any non-word characters, assume it's a regexp
   // but \W in qt is letter, number, or '_', I want to be a bit less strict
-  static const QRegularExpression rx(QLatin1String("[^\\w\\s\\-']"));
+  static const QRegularExpression rx(QStringLiteral("[^\\w\\s\\-']"));
   if(m_allowRegExp && rx.match(fieldText_).hasMatch()) {
     QString text = fieldText_;
     QRegularExpression tx(text);

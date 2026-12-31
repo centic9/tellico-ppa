@@ -31,7 +31,6 @@
 
 #include <QLineEdit>
 #include <QPointer>
-#include <QElapsedTimer>
 
 class KJob;
 namespace KIO {
@@ -105,10 +104,8 @@ private Q_SLOTS:
 private:
   virtual void search() override;
   virtual FetchRequest updateRequest(Data::EntryPtr entry) override;
-  Data::EntryList createEntries(Data::CollPtr coll, const QVariantMap& resultMap);
+  Data::EntryList createEntries(Data::CollPtr coll, const QJsonObject& obj);
 
-  // honor throttle limit for the API
-  void markTime();
   // update cached data
   void updatePlatforms();
 
@@ -125,7 +122,6 @@ private:
   QString m_apiKey;
   QHash<uint, Data::EntryPtr> m_entries;
   QPointer<KIO::StoredTransferJob> m_job;
-  QElapsedTimer m_idleTime;
   int m_requestPlatformId;
 
   QHash<int, QString> m_esrbHash;

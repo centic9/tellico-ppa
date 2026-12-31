@@ -23,10 +23,11 @@
  ***************************************************************************/
 
 #include "igdbfetcher.h"
+#include "ratelimiter.h"
 #include "../collections/gamecollection.h"
 #include "../images/imagefactory.h"
 #include "../utils/guiproxy.h"
-#include "../utils/mapvalue.h"
+#include "../utils/objvalue.h"
 #include "../utils/tellico_utils.h"
 #include "../core/tellico_strings.h"
 #include "../tellico_debug.h"
@@ -47,14 +48,30 @@
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QJsonObject>
-#include <QThread>
 #include <QTimer>
+#include <QApplicationStatic>
+
+using namespace Qt::Literals::StringLiterals;
 
 namespace {
   static const int IGDB_MAX_RETURNS_TOTAL = 20;
   static const char* IGDB_API_URL = "https://api.igdb.com/v4";
   static const char* IGDB_CLIENT_ID = "hc7jojgdmkcc6divxmz0mxzzt22ehr";
   static const char* IGDB_TOKEN_URL = "https://api.tellico-project.org/igdb/";
+
+  QList<Tellico::Fetch::RateLimiter::Tier> igdbTiers() {
+    using namespace std::chrono_literals;
+    // https://api-docs.igdb.com/#rate-limits
+    return {{u"burst"_s, 4, 1s}};
+  }
+
+  Q_APPLICATION_STATIC(Tellico::Fetch::RateLimiter,
+                       s_igdbRateLimiter,
+                       igdbTiers())
+
+  Tellico::Fetch::RateLimiter& igdbLimiter() {
+    return *s_igdbRateLimiter;
+  }
 }
 
 using namespace Tellico;
@@ -63,20 +80,18 @@ using Tellico::Fetch::IGDBFetcher;
 IGDBFetcher::IGDBFetcher(QObject* parent_)
     : Fetcher(parent_)
     , m_started(false) {
-  m_requestTimer.start();
   // delay reading the platform names from the cache file
   QTimer::singleShot(0, this, &IGDBFetcher::populateHashes);
 }
 
-IGDBFetcher::~IGDBFetcher() {
-}
+IGDBFetcher::~IGDBFetcher() = default;
 
 QString IGDBFetcher::source() const {
   return m_name.isEmpty() ? defaultName() : m_name;
 }
 
 QString IGDBFetcher::attribution() const {
-  return TC_I18N3(providedBy, QLatin1String("https://igdb.com"), QLatin1String("IGDB.com"));
+  return TC_I18N3(providedBy, QStringLiteral("https://igdb.com"), QStringLiteral("IGDB.com"));
 }
 
 bool IGDBFetcher::canSearch(Fetch::FetchKey k) const {
@@ -129,7 +144,9 @@ void IGDBFetcher::continueSearch() {
 
   m_job = igdbJob(u, clauseList.join(QStringLiteral(" ")));
   connect(m_job.data(), &KJob::result, this, &IGDBFetcher::slotComplete);
-  markTime();
+  if(!igdbLimiter().addJob(m_job)) {
+    stop();
+  }
 }
 
 void IGDBFetcher::stop() {
@@ -141,7 +158,7 @@ void IGDBFetcher::stop() {
     m_job = nullptr;
   }
   m_started = false;
-  emit signalDone(this);
+  Q_EMIT signalDone(this);
 }
 
 Tellico::Data::EntryPtr IGDBFetcher::fetchEntryHook(uint uid_) {
@@ -186,6 +203,7 @@ void IGDBFetcher::slotComplete(KJob* job_) {
   KIO::StoredTransferJob* job = static_cast<KIO::StoredTransferJob*>(job_);
 
   if(job->error()) {
+    myLog() << "IGDBFetcher -" << job->errorString();
     job->uiDelegate()->showErrorMessage();
     stop();
     return;
@@ -214,24 +232,24 @@ void IGDBFetcher::slotComplete(KJob* job_) {
   QJsonDocument doc = QJsonDocument::fromJson(data);
   if(doc.isObject()) {
     // probably an error message
-    QJsonObject obj = doc.object();
-    const QString msg = obj.value(QLatin1String("message")).toString();
-    myDebug() << "IGDBFetcher -" << msg;
+    const auto obj = doc.object();
+    const QString msg = obj.value(QLatin1StringView("message")).toString();
+    myLog() << "IGDBFetcher -" << msg;
     message(msg, MessageHandler::Error);
     stop();
     return;
   }
 
   Data::CollPtr coll(new Data::GameCollection(true));
-
-  foreach(const QVariant& result, doc.array().toVariantList()) {
-    QVariantMap resultMap = result.toMap();
+  const auto resultList = doc.array();
+  for(const auto& result : resultList) {
+    const auto resObj = result.toObject();
     Data::EntryPtr baseEntry(new Data::Entry(coll));
-    populateEntry(baseEntry, resultMap);
+    populateEntry(baseEntry, resObj);
 
     // for multiple platforms, return a result for each one
-    QVariantList platforms = resultMap.value(QStringLiteral("platforms")).toList();
-    foreach(const QVariant pVariant, platforms) {
+    const auto platforms = resObj.value(QLatin1StringView("platforms")).toArray();
+    for(const auto& pVariant : platforms) {
       Data::EntryPtr entry(new Data::Entry(*baseEntry));
       const int pId = pVariant.toInt();
       if(!m_platformHash.contains(pId)) {
@@ -246,25 +264,25 @@ void IGDBFetcher::slotComplete(KJob* job_) {
       entry->setField(QStringLiteral("platform"), platform);
       FetchResult* r = new FetchResult(this, entry);
       m_entries.insert(r->uid, entry);
-      emit signalResultFound(r);
+      Q_EMIT signalResultFound(r);
     }
 
     // also allow case of no platform
     if(platforms.isEmpty()) {
       FetchResult* r = new FetchResult(this, baseEntry);
       m_entries.insert(r->uid, baseEntry);
-      emit signalResultFound(r);
+      Q_EMIT signalResultFound(r);
     }
   }
 
   stop();
 }
 
-void IGDBFetcher::populateEntry(Data::EntryPtr entry_, const QVariantMap& resultMap_) {
-  entry_->setField(QStringLiteral("title"), mapValue(resultMap_, "name"));
-  entry_->setField(QStringLiteral("description"), mapValue(resultMap_, "summary"));
+void IGDBFetcher::populateEntry(Data::EntryPtr entry_, const QJsonObject& obj_) {
+  entry_->setField(QStringLiteral("title"), objValue(obj_, "name"));
+  entry_->setField(QStringLiteral("description"), objValue(obj_, "summary"));
 
-  QString cover = mapValue(resultMap_, "cover", "url");
+  QString cover = objValue(obj_, "cover", "url");
   if(cover.startsWith(QLatin1Char('/'))) {
     cover.prepend(QStringLiteral("https:"));
   }
@@ -275,9 +293,9 @@ void IGDBFetcher::populateEntry(Data::EntryPtr entry_, const QVariantMap& result
     if(!entry_->collection()->hasField(screenshotString)) {
       entry_->collection()->addField(Data::Field::createDefaultField(Data::Field::ScreenshotField));
     }
-    auto screenshotList = resultMap_.value(QStringLiteral("screenshots")).toList();
+    const auto screenshotList = obj_.value(QLatin1StringView("screenshots")).toArray();
     if(!screenshotList.isEmpty()) {
-      QString screenshot = mapValue(screenshotList.at(0).toMap(), "url");
+      QString screenshot = objValue(screenshotList.at(0).toObject(), "url");
       if(screenshot.startsWith(QLatin1Char('/'))) {
         screenshot.prepend(QStringLiteral("https:"));
       }
@@ -285,9 +303,9 @@ void IGDBFetcher::populateEntry(Data::EntryPtr entry_, const QVariantMap& result
     }
   }
 
-  QVariantList genreIDs = resultMap_.value(QStringLiteral("genres")).toList();
+  const auto genreIDs = obj_.value(QLatin1StringView("genres")).toArray();
   QStringList genres;
-  foreach(const QVariant& id, genreIDs) {
+  for(const auto& id : genreIDs) {
     const int genreId = id.toInt();
     if(!m_genreHash.contains(genreId)) {
       readDataList(Genre);
@@ -299,28 +317,26 @@ void IGDBFetcher::populateEntry(Data::EntryPtr entry_, const QVariantMap& result
   }
   entry_->setField(QStringLiteral("genre"), genres.join(FieldFormat::delimiterString()));
 
-  qlonglong release_t = mapValue(resultMap_, "first_release_date").toLongLong();
+  const auto release_t = obj_.value(QLatin1StringView("first_release_date")).toInteger();
   if(release_t > 0) {
-    // could use QDateTime::fromSecsSinceEpoch but that was introduced in Qt 5.8
-    // while I still support Qt 5.6, in theory...
-    QDateTime dt = QDateTime::fromMSecsSinceEpoch(release_t * 1000);
+    QDateTime dt = QDateTime::fromSecsSinceEpoch(release_t);
     entry_->setField(QStringLiteral("year"), QString::number(dt.date().year()));
   }
 
   const QString pegiString = QStringLiteral("pegi");
-  const QVariantList ageRatingList = resultMap_.value(QStringLiteral("age_ratings")).toList();
-  foreach(const QVariant& ageRating, ageRatingList) {
-    const QVariantMap ratingMap = ageRating.toMap();
+  const auto ageRatingList = obj_.value(QLatin1StringView("age_ratings")).toArray();
+  for(const auto& ageRating : ageRatingList) {
+    const auto ratingMap = ageRating.toObject();
     // per Age Rating Enums, ESRB==1, PEGI==2
-    const int category = ratingMap.value(QStringLiteral("category")).toInt();
-    const int rating = ratingMap.value(QStringLiteral("rating")).toInt();
-    if(category == 1) {
+    const int org = ratingMap.value(QLatin1StringView("organization")).toInt();
+    const int rating = ratingMap.value(QLatin1StringView("rating_category")).toInt();
+    if(org == 1) {
       if(m_esrbHash.contains(rating)) {
         entry_->setField(QStringLiteral("certification"), m_esrbHash.value(rating));
       } else {
         myDebug() << "No ESRB rating for value =" << rating;
       }
-    } else if(category == 2 && optionalFields().contains(pegiString)) {
+    } else if(org == 2 && optionalFields().contains(pegiString)) {
       if(!entry_->collection()->hasField(pegiString)) {
         entry_->collection()->addField(Data::Field::createDefaultField(Data::Field::PegiField));
       }
@@ -328,12 +344,10 @@ void IGDBFetcher::populateEntry(Data::EntryPtr entry_, const QVariantMap& result
     }
   }
 
-  const QVariantList companyList = resultMap_.value(QStringLiteral("involved_companies")).toList();
-
+  const auto companyList = obj_.value(QLatin1StringView("involved_companies")).toArray();
   QList<int>companyIdList;
-  foreach(const QVariant& company, companyList) {
-    const QVariantMap companyMap = company.toMap();
-    const int companyId = companyMap.value(QStringLiteral("company")).toInt();
+  for(const auto& company : companyList) {
+    const int companyId = company[QLatin1StringView("company")].toInt();
     if(!m_companyHash.contains(companyId)) {
       companyIdList += companyId;
     }
@@ -343,16 +357,15 @@ void IGDBFetcher::populateEntry(Data::EntryPtr entry_, const QVariantMap& result
   }
 
   QStringList pubs, devs;
-  foreach(const QVariant& company, companyList) {
-    const QVariantMap companyMap = company.toMap();
-    const int companyId = companyMap.value(QStringLiteral("company")).toInt();
+  for(const auto& company : companyList) {
+    const int companyId = company[QLatin1StringView("company")].toInt();
     const QString companyName = m_companyHash.value(companyId);
     if(companyName.isEmpty()) {
       continue;
     }
-    if(companyMap.value(QStringLiteral("publisher")).toBool()) {
+    if(company[QLatin1StringView("publisher")].toBool()) {
       pubs += companyName;
-    } else if(companyMap.value(QStringLiteral("developer")).toBool()) {
+    } else if(company[QLatin1StringView("developer")].toBool()) {
       devs += companyName;
     }
   }
@@ -366,7 +379,7 @@ void IGDBFetcher::populateEntry(Data::EntryPtr entry_, const QVariantMap& result
       field->setCategory(i18n("General"));
       entry_->collection()->addField(field);
     }
-    entry_->setField(igdbString, mapValue(resultMap_, "url"));
+    entry_->setField(igdbString, objValue(obj_, "url"));
   }
 }
 
@@ -408,19 +421,19 @@ void IGDBFetcher::populateHashes() {
     esrb << QString();
   }
   // see https://api-docs.igdb.com/#age-rating
-  m_esrbHash.insert(12, esrb.at(1)); // adults only
-  m_esrbHash.insert(11, esrb.at(2)); // mature
-  m_esrbHash.insert(10, esrb.at(3)); // teen
-  m_esrbHash.insert(9,  esrb.at(4)); // e10
-  m_esrbHash.insert(8,  esrb.at(5)); // everyone
-  m_esrbHash.insert(7,  esrb.at(6)); // early childhood
-  m_esrbHash.insert(6,  esrb.at(7)); // pending
+  m_esrbHash.insert(7, esrb.at(1)); // adults only
+  m_esrbHash.insert(6, esrb.at(2)); // mature
+  m_esrbHash.insert(5, esrb.at(3)); // teen
+  m_esrbHash.insert(4, esrb.at(4)); // e10
+  m_esrbHash.insert(3, esrb.at(5)); // everyone
+  m_esrbHash.insert(2, esrb.at(6)); // early childhood
+  m_esrbHash.insert(1, esrb.at(7)); // pending
 
-  m_pegiHash.insert(1, QStringLiteral("PEGI 3"));
-  m_pegiHash.insert(2, QStringLiteral("PEGI 7"));
-  m_pegiHash.insert(3, QStringLiteral("PEGI 12"));
-  m_pegiHash.insert(4, QStringLiteral("PEGI 16"));
-  m_pegiHash.insert(5, QStringLiteral("PEGI 18"));
+  m_pegiHash.insert(8,  QStringLiteral("PEGI 3"));
+  m_pegiHash.insert(9,  QStringLiteral("PEGI 7"));
+  m_pegiHash.insert(10, QStringLiteral("PEGI 12"));
+  m_pegiHash.insert(11, QStringLiteral("PEGI 16"));
+  m_pegiHash.insert(12, QStringLiteral("PEGI 18"));
 }
 
 void IGDBFetcher::updateData(IgdbDataType dataType_, const QByteArray& jsonData_) {
@@ -445,11 +458,7 @@ void IGDBFetcher::updateData(IgdbDataType dataType_, const QByteArray& jsonData_
     case Company:
       // company list is bigger than request size, so rather than downloading all names
       // have to do it in chunks and then merge
-#if (QT_VERSION < QT_VERSION_CHECK(5, 15, 0))
-      m_companyHash.unite(dataHash);
-#else
       m_companyHash.insert(dataHash);
-#endif
       break;
   }
 }
@@ -482,9 +491,8 @@ void IGDBFetcher::readDataList(IgdbDataType dataType_, const QList<int>& idList_
   }
   clauseList += QStringLiteral("limit 500;"); // biggest limit is 500 which should be enough for all
 
-  QPointer<KIO::StoredTransferJob> job = igdbJob(u, clauseList.join(QStringLiteral(" ")));
-  markTime();
-  if(!job->exec()) {
+  auto job = igdbJob(u, clauseList.join(QStringLiteral(" ")));
+  if(!igdbLimiter().execJob(job)) {
     myDebug() << "IGDB: data request failed";
     myDebug() << job->errorString() << u;
     return;
@@ -521,12 +529,6 @@ void IGDBFetcher::readDataList(IgdbDataType dataType_, const QList<int>& idList_
   file.close();
 }
 
-void IGDBFetcher::markTime() const {
-  // rate limit is 4 requests per second
-  if(m_requestTimer.elapsed() < 250) QThread::msleep(250);
-  m_requestTimer.restart();
-}
-
 void IGDBFetcher::checkAccessToken() {
   const QDateTime now = QDateTime::currentDateTimeUtc();
   if(!m_accessToken.isEmpty() && m_accessTokenExpires > now) {
@@ -539,7 +541,7 @@ void IGDBFetcher::checkAccessToken() {
   QPointer<KIO::StoredTransferJob> job = KIO::storedHttpPost(QByteArray(), u, KIO::HideProgressInfo);
   job->addMetaData(QStringLiteral("accept"), QStringLiteral("application/json"));
   KJobWidgets::setWindow(job, GUI::Proxy::widget());
-  if(!job->exec()) {
+  if(!igdbLimiter().execJob(job)) {
     myDebug() << "IGDB: access token request failed";
     myDebug() << job->errorString() << u;
     return;
@@ -550,12 +552,12 @@ void IGDBFetcher::checkAccessToken() {
     myDebug() << "IGDB: Invalid JSON";
     return;
   }
-  QJsonObject response = doc.object();
-  if(response.contains(QLatin1String("message"))) {
-    myDebug() << "IGDB:" << response.value(QLatin1String("message")).toString();
+  const QJsonObject response = doc.object();
+  if(response.contains(QLatin1StringView("message"))) {
+    myDebug() << "IGDB:" << response.value(QLatin1StringView("message")).toString();
   }
-  m_accessToken = response.value(QLatin1String("access_token")).toString();
-  const int expires = response.value(QLatin1String("expires_in")).toInt();
+  m_accessToken = response.value(QLatin1StringView("access_token")).toString();
+  const int expires = response.value(QLatin1StringView("expires_in")).toInt();
   if(expires > 0) {
     m_accessTokenExpires = now.addSecs(expires);
   }
@@ -568,8 +570,8 @@ QString IGDBFetcher::defaultName() {
 
 QString IGDBFetcher::defaultIcon() {
   // IGDB blocks favicon requests without a referer seemingly
-  return favIcon(QUrl(QLatin1String("https://www.igdb.com")),
-                 QUrl(QLatin1String("https://tellico-project.org/img/igdb-favicon.ico")));
+  return favIcon(QUrl(QStringLiteral("https://www.igdb.com")),
+                 QUrl(QStringLiteral("https://tellico-project.org/img/igdb-favicon.ico")));
   }
 
 Tellico::StringHash IGDBFetcher::allOptionalFields() {

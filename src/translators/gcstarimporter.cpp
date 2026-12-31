@@ -31,19 +31,34 @@
 #include "../fieldformat.h"
 #include "xslthandler.h"
 #include "tellicoimporter.h"
+#include "../tellico_debug.h"
 
 #include <KLocalizedString>
 
 #include <QTextStream>
+#include <QFileInfo>
+#include <QStandardPaths>
+
+#include <QVBoxLayout>
+#include <QGroupBox>
+#include <QCheckBox>
 
 #define CHECKLIMITS(n) if(values.count() <= n) continue
 
 using Tellico::Import::GCstarImporter;
 
-GCstarImporter::GCstarImporter(const QUrl& url_) : TextImporter(url_, true), m_cancelled(false), m_relativeImageLinks(false) {
+GCstarImporter::GCstarImporter(const QUrl& url_) : TextImporter(url_, true)
+    , m_cancelled(false)
+    , m_imageLinksOnly(false)
+    , m_widget(nullptr)
+    , m_cbImageLink(nullptr) {
 }
 
-GCstarImporter::GCstarImporter(const QString& text_) : TextImporter(text_), m_cancelled(false), m_relativeImageLinks(false) {
+GCstarImporter::GCstarImporter(const QString& text_) : TextImporter(text_)
+    , m_cancelled(false)
+    , m_imageLinksOnly(false)
+    , m_widget(nullptr)
+    , m_cbImageLink(nullptr) {
 }
 
 bool GCstarImporter::canImport(int type) const {
@@ -57,12 +72,16 @@ bool GCstarImporter::canImport(int type) const {
       || type == Data::Collection::BoardGame;
 }
 
+void GCstarImporter::setImagePathsAsLinks(bool imagePathsAsLinks_) {
+  m_imageLinksOnly = imagePathsAsLinks_;
+}
+
 Tellico::Data::CollPtr GCstarImporter::collection() {
   if(m_coll) {
     return m_coll;
   }
 
-  emit signalTotalSteps(this, 100);
+  Q_EMIT signalTotalSteps(this, 100);
 
   QString str = text();
   QTextStream t(&str);
@@ -71,10 +90,20 @@ Tellico::Data::CollPtr GCstarImporter::collection() {
     readGCfilms(str);
   } else {
     // need to reparse the string if it's in utf-8
-    if(line.toLower().indexOf(QLatin1String("utf-8")) > 0) {
+    if(line.contains(QLatin1StringView("utf-8"), Qt::CaseInsensitive)) {
       str = QString::fromUtf8(str.toLocal8Bit());
     }
-    readGCstar(str);
+    // also allow for custom collections by reading collection type
+    while(!line.contains(QLatin1StringView("collection"))) {
+      line = t.readLine();
+    }
+    QString collType;
+    static const QRegularExpression typeRx(QStringLiteral("type=\"([^\"]+)\""));
+    auto typeMatch = typeRx.match(line);
+    if(typeMatch.hasMatch()) {
+      collType = typeMatch.captured(1);
+    }
+    readGCstar(str, collType);
   }
   return m_coll;
 }
@@ -92,10 +121,10 @@ void GCstarImporter::readGCfilms(const QString& text_) {
   }
 
   QHash<QString, Data::BorrowerPtr> borrowers;
-  static const QRegularExpression rx(QLatin1String("\\s*,\\s*"));
-  static const QRegularExpression year(QLatin1String("\\d{4}"));
-  static const QRegularExpression runTimeHr(QLatin1String("(\\d+)\\s?hr?"));
-  static const QRegularExpression runTimeMin(QLatin1String("(\\d+)\\s?mi?n?"));
+  static const QRegularExpression rx(QStringLiteral("\\s*,\\s*"));
+  static const QRegularExpression year(QStringLiteral("\\d{4}"));
+  static const QRegularExpression runTimeHr(QStringLiteral("(\\d+)\\s?hr?"));
+  static const QRegularExpression runTimeMin(QStringLiteral("(\\d+)\\s?mi?n?"));
 
   bool gotFirstLine = false;
 
@@ -106,7 +135,7 @@ void GCstarImporter::readGCfilms(const QString& text_) {
   const uint stepSize = qMax(s_stepSize, length/100);
   const bool showProgress = options() & ImportProgress;
 
-  emit signalTotalSteps(this, length);
+  Q_EMIT signalTotalSteps(this, length);
 
   uint j = 0;
   for(QString line = t.readLine(); !m_cancelled && !line.isNull(); line = t.readLine(), j += line.length()) {
@@ -229,7 +258,7 @@ void GCstarImporter::readGCfilms(const QString& text_) {
     m_coll->addEntries(entry);
 
     if(showProgress && j%stepSize == 0) {
-      emit signalProgress(this, j);
+      Q_EMIT signalProgress(this, j);
     }
   }
 
@@ -245,7 +274,7 @@ void GCstarImporter::readGCfilms(const QString& text_) {
   }
 }
 
-void GCstarImporter::readGCstar(const QString& text_) {
+void GCstarImporter::readGCstar(const QString& text_, const QString& collType_) {
   QString xsltFile = DataFileRegistry::self()->locate(QStringLiteral("gcstar2tellico.xsl"));
   XSLTHandler handler(QUrl::fromLocalFile(xsltFile));
   if(!handler.isValid()) {
@@ -253,6 +282,26 @@ void GCstarImporter::readGCstar(const QString& text_) {
     return;
   }
 
+  // Assume no custom collection starts with "GC"
+  if(!collType_.startsWith(QLatin1String("GC"))) {
+    const QString modelFileName = collType_ + QLatin1String(".gcm");
+    QString modelFile = DataFileRegistry::self()->locate(modelFileName);
+    if(modelFile.isEmpty()) {
+      modelFile = QStandardPaths::locate(QStandardPaths::GenericDataLocation,
+                                         QStringLiteral("gcstar/GCModels/") + modelFileName);
+    }
+    if(modelFile.isEmpty()) {
+      myWarning() << "Failed to find a gcm model file";
+      setStatusMessage(i18n("The GCstar model file could not be found."));
+      return;
+    } else {
+      myLog() << "Reading custom GCstar collection type:" << collType_;
+      myLog() << "Model file:" << modelFile;
+      QFileInfo fi(modelFile);
+      const QString modelDir = fi.path() + QLatin1Char('/');
+      handler.addStringParam("datadir", modelDir.toUtf8());
+    }
+  }
   const QString str = handler.applyStylesheet(text_);
 
   if(str.isEmpty()) {
@@ -261,20 +310,44 @@ void GCstarImporter::readGCstar(const QString& text_) {
   }
 
   Import::TellicoImporter imp(str);
-  if(m_relativeImageLinks) {
-    imp.setBaseUrl(url()); /// empty base url is ok
+  imp.setBaseUrl(url()); // always allow for relative image links; empty base url is ok
+  imp.setOptions(options());
+  if(m_imageLinksOnly) {
+    imp.setOptions(imp.options() | Import::ImportImagesAsLinks);
   }
+
   m_coll = imp.collection();
   setStatusMessage(imp.statusMessage());
 }
 
 inline
 QString GCstarImporter::splitJoin(const QRegularExpression& rx, const QString& s) {
-#if (QT_VERSION < QT_VERSION_CHECK(5, 14, 0))
-  return s.split(rx, QString::SkipEmptyParts).join(FieldFormat::delimiterString());
-#else
   return s.split(rx, Qt::SkipEmptyParts).join(FieldFormat::delimiterString());
-#endif
+}
+
+QWidget* GCstarImporter::widget(QWidget* parent_) {
+  if(m_widget) {
+    return m_widget;
+  }
+  m_widget = new QWidget(parent_);
+  auto l = new QVBoxLayout(m_widget);
+
+  auto gbox = new QGroupBox(i18n("GCstar Options"), m_widget);
+  auto vlay = new QVBoxLayout(gbox);
+
+  m_cbImageLink = new QCheckBox(i18n("Import images as links only"), gbox);
+  m_cbImageLink->setWhatsThis(i18n("If checked, the image paths will be imported as links "
+                                   "instead of being managed by Tellico directly."));
+  m_cbImageLink->setChecked(m_imageLinksOnly);
+  connect(m_cbImageLink, &QCheckBox::toggled, m_cbImageLink, [this](bool checked){
+    m_imageLinksOnly = checked;
+  });
+
+  vlay->addWidget(m_cbImageLink);
+
+  l->addWidget(gbox);
+  l->addStretch(1);
+  return m_widget;
 }
 
 void GCstarImporter::slotCancel() {

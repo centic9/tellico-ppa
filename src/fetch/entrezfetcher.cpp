@@ -23,14 +23,15 @@
  ***************************************************************************/
 
 #include "entrezfetcher.h"
+#include "ratelimiter.h"
 #include "../utils/guiproxy.h"
 #include "../collection.h"
 #include "../entry.h"
 #include "../fieldformat.h"
-#include "../core/filehandler.h"
 #include "../translators/xslthandler.h"
 #include "../translators/tellicoimporter.h"
 #include "../utils/datafileregistry.h"
+#include "../utils/xmlhandler.h"
 #include "../tellico_debug.h"
 
 #include <KLocalizedString>
@@ -46,9 +47,11 @@
 #include <QGridLayout>
 #include <QLineEdit>
 #include <QUrlQuery>
-#include <QThread>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QApplicationStatic>
+
+using namespace Qt::Literals::StringLiterals;
 
 namespace {
   static const int ENTREZ_MAX_RETURNS_TOTAL = 25;
@@ -58,6 +61,21 @@ namespace {
   static const char* ENTREZ_FETCH_CGI = "efetch.fcgi";
   static const char* ENTREZ_LINK_CGI = "elink.fcgi";
   static const char* ENTREZ_DEFAULT_DATABASE = "pubmed";
+
+  QList<Tellico::Fetch::RateLimiter::Tier> entrezTiers() {
+    using namespace std::chrono_literals;
+    // https://www.ncbi.nlm.nih.gov/datasets/docs/v2/api/api-keys/
+    // in practice, 3/1s is a little too fast
+    return {{u"burst"_s, 2, 1s}};
+  }
+
+  Q_APPLICATION_STATIC(Tellico::Fetch::RateLimiter,
+                       s_entrezRateLimiter,
+                       entrezTiers())
+
+  Tellico::Fetch::RateLimiter& entrezLimiter() {
+    return *s_entrezRateLimiter;
+  }
 }
 
 using namespace Tellico;
@@ -66,18 +84,16 @@ using Tellico::Fetch::EntrezFetcher;
 
 EntrezFetcher::EntrezFetcher(QObject* parent_) : Fetcher(parent_), m_xsltHandler(nullptr),
     m_start(1), m_total(-1), m_step(Step::Begin), m_started(false) {
-  m_idleTime.start();
 }
 
-EntrezFetcher::~EntrezFetcher() {
-}
+EntrezFetcher::~EntrezFetcher() = default;
 
 QString EntrezFetcher::source() const {
   return m_name.isEmpty() ? defaultName() : m_name;
 }
 
 bool EntrezFetcher::canSearch(Fetch::FetchKey k) const {
-  return k == Title || k == Person || k == Keyword || k == Raw || k == PubmedID || k == DOI;
+  return k == Title || k == Person || k == Keyword || k == PubmedID || k == DOI;
 }
 
 bool EntrezFetcher::canFetch(int type) const {
@@ -148,12 +164,14 @@ void EntrezFetcher::search() {
   u.setQuery(q);
 
   m_step = Step::Search;
-//  myLog() << "search url: " << u.url();
+  myLog() << "Reading" << u.toDisplayString();
   m_job = KIO::storedGet(u, KIO::NoReload, KIO::HideProgressInfo);
   KJobWidgets::setWindow(m_job, GUI::Proxy::widget());
   connect(m_job.data(), &KJob::result,
           this, &EntrezFetcher::slotComplete);
-  markTime();
+  if(!entrezLimiter().addJob(m_job)) {
+    stop();
+  }
 }
 
 void EntrezFetcher::continueSearch() {
@@ -171,7 +189,7 @@ void EntrezFetcher::stop() {
   }
   m_started = false;
   m_step = Step::Begin;
-  emit signalDone(this);
+  Q_EMIT signalDone(this);
 }
 
 void EntrezFetcher::slotComplete(KJob*) {
@@ -182,7 +200,7 @@ void EntrezFetcher::slotComplete(KJob*) {
     return;
   }
 
-  QByteArray data = m_job->data();
+  const QByteArray data = m_job->data();
   if(data.isEmpty()) {
     myDebug() << "no data";
     stop();
@@ -220,11 +238,7 @@ void EntrezFetcher::slotComplete(KJob*) {
 
 void EntrezFetcher::searchResults(const QByteArray& data_) {
   QDomDocument dom;
-#if (QT_VERSION < QT_VERSION_CHECK(6, 5, 0))
-  if(!dom.setContent(data_, false)) {
-#else
   if(!dom.setContent(data_, QDomDocument::ParseOption::Default)) {
-#endif
     myWarning() << "server did not return valid XML.";
     stop();
     return;
@@ -245,13 +259,23 @@ void EntrezFetcher::searchResults(const QByteArray& data_) {
     } else if(e.tagName() == QLatin1String("WebEnv")) {
       m_webEnv = e.text();
       ++count;
+    } else if(e.tagName() == QLatin1String("ERROR")) {
+      const auto error = e.text();
+      message(error, MessageHandler::Error);
+      myLog() << "EntrezFetcher -" << error;
+      stop();
+      return;
     }
     if(count >= 3) {
       break; // found them all
     }
   }
-
-  doSummary();
+  if(m_total == 0) {
+    myLog() << "0 results found";
+    stop();
+  } else {
+    doSummary();
+  }
 }
 
 void EntrezFetcher::doSummary() {
@@ -279,16 +303,14 @@ void EntrezFetcher::doSummary() {
   KJobWidgets::setWindow(m_job, GUI::Proxy::widget());
   connect(m_job.data(), &KJob::result,
           this, &EntrezFetcher::slotComplete);
-  markTime();
+  if(!entrezLimiter().addJob(m_job)) {
+    stop();
+  }
 }
 
 void EntrezFetcher::summaryResults(const QByteArray& data_) {
   QDomDocument dom;
-#if (QT_VERSION < QT_VERSION_CHECK(6, 5, 0))
-  if(!dom.setContent(data_, false)) {
-#else
   if(!dom.setContent(data_, QDomDocument::ParseOption::Default)) {
-#endif
     myWarning() << "server did not return valid XML.";
     stop();
     return;
@@ -330,7 +352,7 @@ void EntrezFetcher::summaryResults(const QByteArray& data_) {
     }
     FetchResult* r = new FetchResult(this, title, pubdate + QLatin1Char('/') + authors);
     m_matches.insert(r->uid, id);
-    emit signalResultFound(r);
+    Q_EMIT signalResultFound(r);
   }
   m_start = m_matches.count() + 1;
   m_hasMoreResults = m_start <= m_total;
@@ -372,9 +394,9 @@ Tellico::Data::EntryPtr EntrezFetcher::fetchEntryHook(uint uid_) {
   u.setQuery(q);
 
   // now it's synchronous
-//  myDebug() << "id url:" << u.url();
-  markTime();
-  QString xmlOutput = FileHandler::readXMLFile(u, true /*quiet*/);
+  auto job = KIO::storedGet(u, KIO::NoReload, KIO::HideProgressInfo);
+  const auto output = entrezLimiter().execJob(job) ? job->data() : QByteArray();
+  const QString xmlOutput = XMLHandler::readXMLData(output);
   if(xmlOutput.isEmpty()) {
     myWarning() << "unable to download " << u;
     return Data::EntryPtr();
@@ -388,12 +410,12 @@ Tellico::Data::EntryPtr EntrezFetcher::fetchEntryHook(uint uid_) {
   }
   f1.close();
 #endif
-  QString str = m_xsltHandler->applyStylesheet(xmlOutput);
+  const QString str = m_xsltHandler->applyStylesheet(xmlOutput);
   if(str.isEmpty()) {
     // might be an API error, and message is in JSON
     QJsonDocument doc = QJsonDocument::fromJson(xmlOutput.toUtf8());
-    if(!doc.isNull() && doc.object().contains(QStringLiteral("error"))) {
-      const QString error = doc.object().value(QStringLiteral("error")).toString();
+    if(!doc.isNull() && doc.object().contains(QLatin1StringView("error"))) {
+      const QString error = doc.object().value(QLatin1StringView("error")).toString();
       message(error, MessageHandler::Error);
       myLog() << "EntrezFetcher -" << error;
     }
@@ -429,8 +451,10 @@ Tellico::Data::EntryPtr EntrezFetcher::fetchEntryHook(uint uid_) {
     }
     link.setQuery(q);
 
-    markTime();
-    QDomDocument linkDom = FileHandler::readXMLDocument(link, false /* namespace */, true /* quiet */);
+    auto job = KIO::storedGet(link, KIO::NoReload, KIO::HideProgressInfo);
+    const auto output = entrezLimiter().execJob(job) ? job->data() : QByteArray();
+    QDomDocument linkDom;
+    linkDom.setContent(output, QDomDocument::ParseOption::Default);
     // need eLinkResult/LinkSet/IdUrlList/IdUrlSet/ObjUrl/Url
     QDomNode linkNode = linkDom.namedItem(QStringLiteral("eLinkResult"))
                                .namedItem(QStringLiteral("LinkSet"))
@@ -439,7 +463,7 @@ Tellico::Data::EntryPtr EntrezFetcher::fetchEntryHook(uint uid_) {
                                .namedItem(QStringLiteral("ObjUrl"))
                                .namedItem(QStringLiteral("Url"));
     if(!linkNode.isNull()) {
-      QString u = linkNode.toElement().text();
+      const QString u = linkNode.toElement().text();
 //      myDebug() << u;
       if(!u.isEmpty()) {
         if(!coll->hasField(QStringLiteral("url"))) {
@@ -474,18 +498,6 @@ void EntrezFetcher::initXSLTHandler() {
     m_xsltHandler = nullptr;
     return;
   }
-}
-
-// without an API key, limit is 3 searches per second
-// with a key, limit is 10
-// https://ncbiinsights.ncbi.nlm.nih.gov/2017/11/02/new-api-keys-for-the-e-utilities/
-void EntrezFetcher::markTime() {
-  // not exactly the way to monitor rate over 3 or 10 calls, just a constant rate
-  const int wait = m_apiKey.isEmpty() ? 350 : 110;
-  while(m_idleTime.elapsed() < wait) {
-    QThread::msleep(100);
-  }
-  m_idleTime.restart();
 }
 
 Tellico::Fetch::FetchRequest EntrezFetcher::updateRequest(Data::EntryPtr entry_) {

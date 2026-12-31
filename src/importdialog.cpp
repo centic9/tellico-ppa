@@ -57,10 +57,12 @@
 #include "translators/marcimporter.h"
 #include "translators/ebookimporter.h"
 #include "translators/discogsimporter.h"
+#include "translators/onmyshelfimporter.h"
 #include "utils/datafileregistry.h"
 
 #include <KLocalizedString>
 #include <KStandardGuiItem>
+#include <KConfigGroup>
 
 #include <QGroupBox>
 #include <QButtonGroup>
@@ -86,8 +88,8 @@ ImportDialog::ImportDialog(Tellico::Import::Format format_, const QList<QUrl>& u
   mainLayout->addWidget(widget);
   QVBoxLayout* topLayout = new QVBoxLayout(widget);
 
-  QGroupBox* groupBox = new QGroupBox(i18n("Import Options"), widget);
-  QVBoxLayout* vlay = new QVBoxLayout(groupBox);
+  auto groupBox = new QGroupBox(widget);
+  auto vlay = new QVBoxLayout(groupBox);
   topLayout->addWidget(groupBox, 0);
 
   m_radioReplace = new QRadioButton(i18n("&Replace current collection"), groupBox);
@@ -120,6 +122,25 @@ ImportDialog::ImportDialog(Tellico::Import::Format format_, const QList<QUrl>& u
   m_buttonGroup->addButton(m_radioAppend, Import::Append);
   m_buttonGroup->addButton(m_radioMerge, Import::Merge);
 
+  connect(m_buttonGroup, &QButtonGroup::idClicked,
+          m_importer, &Tellico::Import::Importer::slotActionChanged);
+
+  groupBox = new QGroupBox(i18n("Import Options"), widget);
+  vlay = new QVBoxLayout(groupBox);
+  topLayout->addWidget(groupBox, 0);
+
+  m_importFilters = new QCheckBox(i18n("Import filters"), groupBox);
+  m_importFilters->setWhatsThis(i18n("Include filters from imported collection."));
+  vlay->addWidget(m_importFilters);
+
+  m_importLoans = new QCheckBox(i18n("Import loans"), groupBox);
+  m_importLoans->setWhatsThis(i18n("Include loans from imported collection."));
+  vlay->addWidget(m_importLoans);
+
+  KConfigGroup config(KSharedConfig::openConfig(), QStringLiteral("Import Options"));
+  m_importFilters->setChecked(config.readEntry("Import Filters", false));
+  m_importLoans->setChecked(config.readEntry("Import Loans", false));
+
   QWidget* w = m_importer->widget(widget);
 //  m_importer->readOptions(KSharedConfig::openConfig());
   if(w) {
@@ -127,17 +148,9 @@ ImportDialog::ImportDialog(Tellico::Import::Format format_, const QList<QUrl>& u
     topLayout->addWidget(w, 0);
   }
 
-#if (QT_VERSION < QT_VERSION_CHECK(5, 15, 0))
-  connect(m_buttonGroup, static_cast<void(QButtonGroup::*)(int)>(&QButtonGroup::buttonClicked),
-          m_importer, &Tellico::Import::Importer::slotActionChanged);
-#else
-  connect(m_buttonGroup, &QButtonGroup::idClicked,
-          m_importer, &Tellico::Import::Importer::slotActionChanged);
-#endif
-
   topLayout->addStretch();
 
-  QDialogButtonBox *buttonBox = new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
+  auto buttonBox = new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
   mainLayout->addWidget(buttonBox);
   QPushButton* okButton = buttonBox->button(QDialogButtonBox::Ok);
   okButton->setDefault(true);
@@ -158,6 +171,10 @@ ImportDialog::ImportDialog(Tellico::Import::Format format_, const QList<QUrl>& u
 ImportDialog::~ImportDialog() {
   delete m_importer;
   m_importer = nullptr;
+
+  KConfigGroup config(KSharedConfig::openConfig(), QStringLiteral("Import Options"));
+  config.writeEntry("Import Filters", m_importFilters->isChecked());
+  config.writeEntry("Import Loans", m_importLoans->isChecked());
 }
 
 Tellico::Data::CollPtr ImportDialog::collection() {
@@ -188,10 +205,20 @@ Tellico::Import::Action ImportDialog::action() const {
   }
 }
 
+Tellico::CollectionMergeOptions ImportDialog::options() const {
+  CollectionMergeOptions options;
+  options.importFilters = m_importFilters->isChecked();
+  options.importLoans = m_importLoans->isChecked();
+  return options;
+}
+
 // static
 Tellico::Import::Importer* ImportDialog::importer(Tellico::Import::Format format_, const QList<QUrl>& urls_) {
-#define CHECK_SIZE if(urls_.size() > 1) myWarning() << "only importing first URL"
-  QUrl firstURL = urls_.isEmpty() ? QUrl() : urls_[0];
+  const QUrl firstURL = urls_.isEmpty() ? QUrl() : urls_[0];
+#define CHECK_SIZE \
+  if(urls_.size() > 1) myWarning() << "Only importing first URL"; \
+  else myLog() << "Importing" << firstURL.toDisplayString(QUrl::PreferLocalFile);
+
   Import::Importer* importer = nullptr;
   switch(format_) {
     case Import::TellicoXML:
@@ -339,6 +366,11 @@ Tellico::Import::Importer* ImportDialog::importer(Tellico::Import::Format format
       CHECK_SIZE;
       importer = new Import::DiscogsImporter();
       break;
+
+    case Import::OnMyShelf:
+      CHECK_SIZE;
+      importer = new Import::OnMyShelfImporter(firstURL);
+      break;
   }
   if(!importer) {
     myWarning() << "importer not created!";
@@ -357,12 +389,16 @@ Tellico::Import::Importer* ImportDialog::importerForText(Tellico::Import::Format
       importer = new Import::BibtexImporter(text_);
       break;
 
+    case Import::RIS:
+      importer = new Import::RISImporter(text_);
+      break;
+
     default:
       break;
   }
 
   if(!importer) {
-    myWarning() << "importer not created!";
+    myWarning() << "importer not created for format:" << format_;
     return nullptr;
   }
   importer->setCurrentCollection(Data::Document::self()->collection());
@@ -430,6 +466,10 @@ QString ImportDialog::fileFilter(Tellico::Import::Format format_) {
       text = i18n("eBook Files") + QLatin1String(" (*.epub *.fb2 *.fb2zip *.mobi)") + QLatin1String(";;");
       break;
 
+    case Import::OnMyShelf:
+      text = i18n("JSON Files") + QLatin1String(" (*.json)") + QLatin1String(";;");
+      break;
+
     case Import::AudioFile:
     case Import::Alexandria:
     case Import::FreeDB:
@@ -487,15 +527,21 @@ void ImportDialog::slotOk() {
 }
 
 void ImportDialog::slotUpdateAction() {
-  m_importer->slotActionChanged(m_buttonGroup->checkedId());
+  const int action = m_buttonGroup->checkedId();
+  m_importer->slotActionChanged(action);
+
+  m_importFilters->setEnabled(action != Import::Replace);
+  m_importLoans->setEnabled(action != Import::Replace);
 }
 
 // static
 Tellico::Data::CollPtr ImportDialog::importURL(Tellico::Import::Format format_, const QUrl& url_) {
-  QScopedPointer<Import::Importer> imp(importer(format_, QList<QUrl>() << url_));
+  QScopedPointer<Import::Importer> imp(importer(format_, {url_}));
   if(!imp) {
     return Data::CollPtr();
   }
+  // always extend allowed values when importing
+  imp->setOptions(imp->options() | Import::ImportExtendAllowed);
 
   Data::CollPtr c;
   {

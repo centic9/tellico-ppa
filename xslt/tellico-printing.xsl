@@ -28,8 +28,8 @@
    DOM for printing. THe primary change is the addition of group
    elements to speed up grouped printing.
 
-   Any version of this file in the user's home directory, such as
-   $KDEHOME/share/apps/tellico/, will override the system file.
+   Any version of this file in the user's data directory, such as
+     ~/.local/share/tellico/, will override the system file.
    ===================================================================
 -->
 
@@ -39,8 +39,8 @@
 
 <xsl:output method="html"
             indent="yes"
-            doctype-public="-//W3C//DTD HTML 4.01//EN"
-            doctype-system="http://www.w3.org/TR/html4/strict.dtd"
+            doctype-public="-//W3C//DTD HTML 4.01 Transitional//EN"
+            doctype-system="http://www.w3.org/TR/html4/loose.dtd"
             encoding="utf-8"/>
 
 <!-- To choose which fields of each entry are printed, change the
@@ -313,7 +313,7 @@
        <xsl:when test="$field/@type=8 and $field/tc:prop[@name = 'columns'] &gt; 1">
         <!-- italicize all columns after the first -->
         <xsl:value-of select="tc:column[1]"/>
-        <xsl:for-each select="tc:column[position &gt; 1]">
+        <xsl:for-each select="tc:column[position() &gt; 1]">
          <xsl:text> - </xsl:text>
          <em>
           <xsl:value-of select="."/>

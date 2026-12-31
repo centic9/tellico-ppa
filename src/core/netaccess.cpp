@@ -40,6 +40,7 @@
 
 static QStringList* tmpfiles = nullptr;
 
+QStringList Tellico::NetAccess::s_defaultPreviewPlugins;
 QString Tellico::NetAccess::s_lastErrorMessage;
 
 using Tellico::NetAccess;
@@ -59,7 +60,9 @@ bool NetAccess::download(const QUrl& url_, QString& target_, QWidget* window_, b
   if(target_.isEmpty()) {
     QTemporaryFile tmpFile;
     tmpFile.setAutoRemove(false);
-    tmpFile.open();
+    if(!tmpFile.open()) {
+      return false;
+    }
     target_ = tmpFile.fileName();
     if(!tmpfiles) {
       tmpfiles = new QStringList();
@@ -72,9 +75,10 @@ bool NetAccess::download(const QUrl& url_, QString& target_, QWidget* window_, b
     flags |= KIO::HideProgressInfo;
   }
 
-  // KIO::storedGet seems to handle Content-Encoding: gzip ok
+  // KIO::storedGet handles Content-Encoding: gzip ok
   KIO::StoredTransferJob* getJob = KIO::storedGet(url_, KIO::NoReload, flags);
   KJobWidgets::setWindow(getJob, window_);
+
   if(getJob->exec()) {
     QFile f(target_);
     if(f.open(QIODevice::WriteOnly)) {
@@ -92,7 +96,7 @@ bool NetAccess::download(const QUrl& url_, QString& target_, QWidget* window_, b
     myWarning() << getJob->errorString();
   }
 
-  if(!quiet_ && getJob->uiDelegate()) {
+  if(!quiet_ && window_ && getJob->uiDelegate()) {
     getJob->uiDelegate()->showErrorMessage();
   }
   return false;
@@ -105,11 +109,12 @@ QPixmap NetAccess::filePreview(const QUrl& url, int size) {
 QPixmap NetAccess::filePreview(const KFileItem& item, int size) {
   NetAccess netaccess;
 
-  // the default plugins are not used by default (what???)
-  // the default ones are in config settings instead, so ignore that
-  const QStringList plugins = KIO::PreviewJob::defaultPlugins();
-  KIO::PreviewJob* previewJob = KIO::filePreview(KFileItemList() << item, QSize(size, size),
-                                                 &plugins);
+  // the default plugins are not used by default, preferring
+  // ones are in config settings instead, so ignore that
+  if(s_defaultPreviewPlugins.isEmpty()) {
+    s_defaultPreviewPlugins = KIO::PreviewJob::defaultPlugins();
+  }
+  auto previewJob = KIO::filePreview({item}, QSize(size, size), &s_defaultPreviewPlugins);
   connect(previewJob, &KIO::PreviewJob::gotPreview,
           &netaccess, &Tellico::NetAccess::slotPreview);
 

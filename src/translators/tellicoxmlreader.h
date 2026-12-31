@@ -39,6 +39,7 @@ public:
   ~TellicoXmlReader();
 
   bool readNext(const QByteArray& data);
+  bool isComplete() const;
   QString errorString() const;
   bool isNotWellFormed() const;
 
@@ -47,6 +48,8 @@ public:
 
   void setLoadImages(bool loadImages);
   void setShowImageLoadErrors(bool showImageErrors);
+  void setImagePathsAsLinks(bool imagePathsAsLinks);
+  void setExtendAllowedValues(bool extendAllowed);
 
 private:
   void handleStart();

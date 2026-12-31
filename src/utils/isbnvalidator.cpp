@@ -24,25 +24,28 @@
 
 #include "isbnvalidator.h"
 #include "upcvalidator.h"
+#include "../fieldformat.h"
 
 #include <QStringList>
 #include <QRegularExpression>
 
 using Tellico::ISBNValidator;
 
+bool ISBNValidator::s_validateOnly = false;
+
 //static
 QString ISBNValidator::isbn10(QString isbn13) {
   QString original = isbn13;
   isbn13.remove(QLatin1Char('-'));
   if(isbn13.length() == 10) {
-    fixup10(isbn13);
+    fixup10(isbn13, false /* validateOnly */);
     return isbn13;
   }
-  if(!isbn13.startsWith(QStringLiteral("978"))) {
+  if(!isbn13.startsWith(QLatin1StringView("978"))) {
     return original;
   }
   if(isbn13.length() < 13) {
-    fixup10(isbn13);
+    fixup10(isbn13, false /* validateOnly */);
     return isbn13;
   }
   isbn13 = isbn13.mid(3);
@@ -50,7 +53,7 @@ QString ISBNValidator::isbn10(QString isbn13) {
   isbn13.truncate(isbn13.length()-1);
   // add new checksum
   isbn13 += checkSum10(isbn13);
-  fixup10(isbn13);
+  fixup10(isbn13, false /* validateOnly */);
   return isbn13;
 }
 
@@ -61,7 +64,7 @@ QString ISBNValidator::isbn13(QString isbn10) {
   }
   if(isbn10.length() > 10) {
     // assume it's already an isbn13 value
-    fixup13(isbn10);
+    fixup13(isbn10, false /* validateOnly */);
     return isbn10;
   }
   // remove checksum
@@ -70,7 +73,7 @@ QString ISBNValidator::isbn13(QString isbn10) {
   isbn10.prepend(QStringLiteral("978"));
   // add new checksum
   isbn10 += checkSum13(isbn10);
-  fixup13(isbn10);
+  fixup13(isbn10, false /* validateOnly */);
   return isbn10;
 }
 
@@ -100,10 +103,80 @@ QString ISBNValidator::cleanValue(QString isbn) {
 }
 
 ISBNValidator::ISBNValidator(QObject* parent_)
-    : QValidator(parent_) {
+    : QValidator(parent_), m_allowMultiple(false), m_validateOnly(s_validateOnly) {
+}
+
+void ISBNValidator::setAllowMultiple(bool allow_) {
+  m_allowMultiple = allow_;
+}
+
+bool ISBNValidator::allowMultiple() const {
+  return m_allowMultiple;
+}
+
+void ISBNValidator::setValidateOnly(bool only_) {
+  m_validateOnly = only_;
+}
+
+bool ISBNValidator::validateOnly() const {
+  return m_validateOnly;
 }
 
 QValidator::State ISBNValidator::validate(QString& input_, int& pos_) const {
+  if(!m_allowMultiple ||
+     !FieldFormat::delimiterRegularExpression().match(input_).hasMatch()) {
+    return validateSingle(input_, pos_);
+  }
+
+  const auto rx = FieldFormat::delimiterRegularExpression();
+
+  // find where each of the delimiters start
+  QList<int> valueStarts{0};
+  for(auto i = rx.globalMatch(input_); i.hasNext(); ) {
+    valueStarts.append(i.next().capturedEnd());
+  }
+  int cursorIndex = 0;
+  while(cursorIndex + 1 < valueStarts.length() &&
+        valueStarts.at(cursorIndex + 1) <= pos_) {
+    ++cursorIndex;
+  }
+
+  const QStringList values = input_.split(FieldFormat::delimiterRegularExpression(),
+                                          Qt::KeepEmptyParts);
+  QStringList finalValues;
+  State finalState = Acceptable;
+  int newPos = pos_;
+
+  for(int i = 0; i < values.length(); ++i) {
+    QString value = values.at(i);
+    int valuePos = qBound(0, pos_ - valueStarts.at(i), value.length());
+    const State valueState = validateSingle(value, valuePos);
+
+    if(valueState == Invalid) {
+      finalState = Invalid;
+    } else if(valueState == Intermediate && finalState == Acceptable) {
+      finalState = Intermediate;
+    }
+
+    // if pos_ is within this value, update for new pos
+    // by creating intermediate string, using length, and adding value pos
+    if(i == cursorIndex) {
+      newPos = finalValues.join(FieldFormat::delimiterString()).length();
+      if(!finalValues.isEmpty()) {
+        newPos += FieldFormat::delimiterString().length();
+      }
+      newPos += valuePos;
+    }
+
+    finalValues += value;
+  }
+
+  input_ = finalValues.join(FieldFormat::delimiterString());
+  pos_ = qBound(0, newPos, input_.length());
+  return finalState;
+}
+
+QValidator::State ISBNValidator::validateSingle(QString& input_, int& pos_) const {
   // check if it's a cuecat first
   State catState = CueCat::decode(input_);
   if(catState != Invalid) {
@@ -111,8 +184,13 @@ QValidator::State ISBNValidator::validate(QString& input_, int& pos_) const {
     return catState;
   }
 
-  if(input_.startsWith(QStringLiteral("978")) ||
-     input_.startsWith(QStringLiteral("979"))) {
+  static const QRegularExpression badChars(QStringLiteral("[^\\d\\-xX]"));
+  if(input_.contains(badChars)) {
+    return Invalid;
+  }
+
+  if(input_.startsWith(QLatin1StringView("978")) ||
+     input_.startsWith(QLatin1StringView("979"))) {
     return validate13(input_, pos_);
   } else {
     return validate10(input_, pos_);
@@ -120,30 +198,23 @@ QValidator::State ISBNValidator::validate(QString& input_, int& pos_) const {
 }
 
 void ISBNValidator::fixup(QString& input_) const {
-  staticFixup(input_);
+  staticFixup(input_, m_validateOnly);
 }
 
-void ISBNValidator::staticFixup(QString& input_) {
+void ISBNValidator::staticFixup(QString& input_, bool validateOnly_) {
   static const QRegularExpression digits(QStringLiteral("\\d"));
-  if((input_.startsWith(QStringLiteral("978"))
-       || input_.startsWith(QStringLiteral("979")))
+  if((input_.startsWith(QLatin1StringView("978"))
+       || input_.startsWith(QLatin1StringView("979")))
      && input_.count(digits) > 10) {
-    fixup13(input_);
+    fixup13(input_, validateOnly_);
   } else {
-    fixup10(input_);
+    fixup10(input_, validateOnly_);
   }
 }
 
 QValidator::State ISBNValidator::validate10(QString& input_, int& pos_) const {
   int len = input_.length();
-/*
-  // Don't do this since the hyphens may be in the wrong place, can't put that in a regexp
-  if(isbn.exactMatch(input_) // put the exactMatch() first since I use matchedLength() later
-     && (len == 12 || len == 13)
-     && input_[len-1] == checkSum(input_)) {
-    return QValidator::Acceptable;
-  }
-*/
+
   // two easy invalid cases are too many hyphens and the 'X' not in the last position
   if(input_.count(QLatin1Char('-')) > 3
      || input_.count(QLatin1Char('X'), Qt::CaseInsensitive) > 1
@@ -152,7 +223,7 @@ QValidator::State ISBNValidator::validate10(QString& input_, int& pos_) const {
   }
 
   // remember if the cursor is at the end
-  bool atEnd = (pos_ == static_cast<int>(len));
+  const bool atEnd = (pos_ == len);
 
   // fix the case where the user attempts to delete a character from a non-checksum
   // position; the solution is to delete the checksum, but only if it's X
@@ -170,18 +241,34 @@ QValidator::State ISBNValidator::validate10(QString& input_, int& pos_) const {
   }
 
   // now fixup the hyphens and maybe add a checksum
-  fixup10(input_);
+  const QString oldInput = input_;
+  fixup10(input_, m_validateOnly);
   len = input_.length(); // might have changed in fixup()
   if(atEnd) {
     pos_ = len;
+  } else if(input_.length() != oldInput.length()) {
+    int delta = 0;
+    for(int i = 0; i <= pos_; ++i) {
+      if(input_.length() > i+delta &&
+         input_.at(i+delta) != oldInput.at(i)) {
+        ++delta;
+      }
+    }
+    // shift backwards if pos is now after a '-'
+    if(delta > 0 && (pos_+delta-1) < len &&
+       input_.at(pos_+delta-1) == QLatin1Char('-')) {
+      --delta;
+    }
+    if(pos_ < len) pos_ += delta;
   }
 
   // first check to see if it's a "perfect" ISBN
   // A perfect ISBN has 9 digits plus either an 'X' or another digit
   // A perfect ISBN may have 2 or 3 hyphens
   // The final digit or 'X' is the correct check sum
-  static const QRegularExpression isbn(QStringLiteral("^(\\d-?){9,11}-[\\dX]$"));
-  if(isbn.match(input_).hasMatch() && (len == 12 || len == 13)) {
+  static const QRegularExpression isbn(QStringLiteral("^(\\d-?){9,11}-?[\\dX]$"));
+  if(isbn.match(input_).hasMatch() &&
+     ((len == 12 || len == 13) || (m_validateOnly && len == 10))) {
     return QValidator::Acceptable;
   } else {
     return QValidator::Intermediate;
@@ -199,12 +286,12 @@ QValidator::State ISBNValidator::validate13(QString& input_, int& pos_) const {
 
   // now, it's not certain that we're getting a EAN-13,
   // it could be a ISBN-10 from Nigeria or Indonesia
-  if(countX > 0 && (len > 13 || input_[len-1].toUpper() != QLatin1Char('X'))) {
+  if(countX == 1 && (len > 13 || input_[len-1].toUpper() != QLatin1Char('X'))) {
     return QValidator::Invalid;
   }
 
   // remember if the cursor is at the end
-  bool atEnd = (pos_ == len);
+  const bool atEnd = (pos_ == len);
 
   // fix the case where the user attempts to delete a character from a non-checksum
   // position; the solution is to delete the checksum, but only if it's X
@@ -223,15 +310,30 @@ QValidator::State ISBNValidator::validate13(QString& input_, int& pos_) const {
   }
 
   // now fixup the hyphens and maybe add a checksum
+  const QString oldInput = input_;
   if(countN > 10) {
-    fixup13(input_);
+    fixup13(input_, m_validateOnly);
   } else {
-    fixup10(input_);
+    fixup10(input_, m_validateOnly);
   }
 
   len = input_.length(); // might have changed in fixup()
   if(atEnd) {
     pos_ = len;
+  } else if(input_.length() != oldInput.length()) {
+    int delta = 0;
+    for(int i = 0; i <= pos_; ++i) {
+      if(input_.length() > i+delta &&
+         input_.at(i+delta) != oldInput.at(i)) {
+        ++delta;
+      }
+    }
+    // shift backwards if pos is now after a '-'
+    if(delta > 0 && (pos_+delta-1) < len &&
+       input_.at(pos_+delta-1) == QLatin1Char('-')) {
+      --delta;
+    }
+    if(pos_ < len) pos_ += delta;
   }
 
   // first check to see if it's a "perfect" ISBN13
@@ -246,7 +348,7 @@ QValidator::State ISBNValidator::validate13(QString& input_, int& pos_) const {
   }
 }
 
-void ISBNValidator::fixup10(QString& input_) {
+void ISBNValidator::fixup10(QString& input_, bool validateOnly_) {
   if(input_.isEmpty()) {
     return;
   }
@@ -257,21 +359,6 @@ void ISBNValidator::fixup10(QString& input_) {
   // remove invalid chars
   static const QRegularExpression badChars(QStringLiteral("[^\\d\\-X]"));
   input_.remove(badChars);
-
-  // special case for EAN values that start with 978 or 979. That's the case
-  // for things like barcode readers that essentially 'type' the string at
-  // once. The simulated typing has already caused the input to be normalized,
-  // so strip that off, as well as the generated checksum. Then continue as normal.
-  //  If someone were to input a regular 978- or 979- ISBN _including_ the
-  // checksum, it will be regarded as barcode input and the input will be stripped accordingly.
-  // I consider the likelihood that someone wants to input an EAN to be higher than someone
-  // using a Nigerian ISBN and not noticing that the checksum gets added automatically.
-  if(input_.length() > 12
-     && (input_.startsWith(QStringLiteral("978"))
-         || input_.startsWith(QStringLiteral("979")))) {
-     // Strip the first 3 characters (the invalid publisher)
-//     input_ = input_.right(input_.length() - 3);
-  }
 
   // hyphen placement for some languages publishers is well-defined
   // remove all hyphens, and insert them ourselves
@@ -306,14 +393,26 @@ void ISBNValidator::fixup10(QString& input_) {
   // If we can find it, add the checksum
   // but only if not started with 978 or 979
   if(input_.length() > 8
-     && !input_.startsWith(QStringLiteral("978"))
-     && !input_.startsWith(QStringLiteral("979"))) {
+     && !input_.startsWith(QLatin1StringView("978"))
+     && !input_.startsWith(QLatin1StringView("979"))) {
     if(input_.length() == 9) input_.resize(10);
     input_[9] = checkSum10(input_);
   }
 
+  if(validateOnly_) {
+    // re-insert existing hyphens
+    if(hyphen1_position > -1) input_.insert(hyphen1_position, QLatin1Char('-'));
+    if(hyphen2_position > -1) input_.insert(hyphen2_position+1, QLatin1Char('-'));
+    if(hyphen1_position > -1 || hyphen2_position > -1) {
+      input_.insert(input_.length()-1, QLatin1Char('-'));
+    }
+    return;
+  }
+
   ulong range = input_.leftJustified(9, QLatin1Char('0'), true).toULong();
 
+  // range for ISBN begins by 978
+  bands = bands978;
   // now find which band the range falls in
   int band = 0;
   while(range >= bands[band].MaxValue) {
@@ -321,7 +420,7 @@ void ISBNValidator::fixup10(QString& input_) {
   }
 
   // if we have space to put the first hyphen, do it
-  if(input_.length() > bands[band].First) {
+  if(input_.length() > bands[band].First && bands[band].First > 0) {
     input_.insert(bands[band].First, QLatin1Char('-'));
   }
 
@@ -337,7 +436,9 @@ void ISBNValidator::fixup10(QString& input_) {
   }
 
   // add a "-" before the checkdigit and another one if the middle "-" exists
-  const int trueLast = bands[band].Last + 1 + (hyphen2_position > 0 ? 1 : 0);
+  const int trueLast = bands[band].Last +
+                       (bands[band].First > 0 ? 1 : 0) +
+                       (hyphen2_position > 0 ? 1 : 0);
   if(input_.length() > trueLast) {
     input_.insert(trueLast, QLatin1Char('-'));
   } else if(hyphenAtEnd && !input_.endsWith(QLatin1Char('-'))) {
@@ -345,7 +446,7 @@ void ISBNValidator::fixup10(QString& input_) {
   }
 }
 
-void ISBNValidator::fixup13(QString& input_) {
+void ISBNValidator::fixup13(QString& input_, bool validateOnly_) {
   if(input_.isEmpty()) {
     return;
   }
@@ -386,8 +487,26 @@ void ISBNValidator::fixup13(QString& input_) {
     after[9] = checkSum13(input_.left(3) + after);
   }
 
+  if(validateOnly_) {
+    // re-insert existing hyphens
+    if(hyphen1_position > -1) after.insert(hyphen1_position, QLatin1Char('-'));
+    if(hyphen2_position > -1) after.insert(hyphen2_position+1, QLatin1Char('-'));
+    if(hyphen1_position > -1 || hyphen2_position > -1) {
+      after.insert(after.length()-1, QLatin1Char('-'));
+    }
+    if(input_.at(3) == QLatin1Char('-')) after.prepend(QLatin1Char('-'));
+    input_ = input_.left(3) + after;
+    return;
+  }
+
   ulong range = after.leftJustified(9, QLatin1Char('0'), true).toULong();
 
+  // range for ISBN 13 beginning with 979 is different than those for 978
+  if(input_.startsWith(QLatin1StringView("979"))) {
+    bands = bands979;
+  } else {
+    bands = bands978;
+  }
   // now find which band the range falls in
   int band = 0;
   while(range >= bands[band].MaxValue) {
@@ -395,7 +514,7 @@ void ISBNValidator::fixup13(QString& input_) {
   }
 
   // if we have space to put the first hyphen, do it
-  if(after.length() > bands[band].First) {
+  if(after.length() > bands[band].First && bands[band].First > 0) {
     after.insert(bands[band].First, QLatin1Char('-'));
   }
 
@@ -411,7 +530,9 @@ void ISBNValidator::fixup13(QString& input_) {
   }
 
   // add a "-" before the checkdigit and another one if the middle "-" exists
-  int trueLast = bands[band].Last + 1 + (hyphen2_position > 0 ? 1 : 0);
+  int trueLast = bands[band].Last +
+                 (bands[band].First > 0 ? 1 : 0) +
+                 (hyphen2_position > 0 ? 1 : 0);
   if(after.length() > trueLast) {
     after.insert(trueLast, QLatin1Char('-'));
   }
@@ -461,7 +582,7 @@ QChar ISBNValidator::checkSum13(const QString& input_) {
   return c;
 }
 
-// ISBN code from Regis Boudin
+// ISBN grouping code from Regis Boudin, updated by Alex Oio
 #define ISBNGRP_1DIGIT(digit, max, middle, last)        \
           {((digit)*100000000) + (max), 1, middle, last}
 #define ISBNGRP_2DIGIT(digit, max, middle, last)        \
@@ -473,6 +594,17 @@ QChar ISBNValidator::checkSum13(const QString& input_) {
 #define ISBNGRP_5DIGIT(digit, max, middle, last)        \
           {((digit)*10000) + ((max)/10000), 5, middle, last}
 
+#define ISBNGRP_1DUMMY(digit, max, middle, last)        \
+          {((digit)*100000000) + (max), 0, middle, last}
+#define ISBNGRP_2DUMMY(digit, max, middle, last)        \
+          {((digit)*10000000) + ((max)/10), 0, middle, last}
+#define ISBNGRP_3DUMMY(digit, max, middle, last)        \
+          {((digit)*1000000) + ((max)/100), 0, middle, last}
+#define ISBNGRP_4DUMMY(digit, max, middle, last)        \
+          {((digit)*100000) + ((max)/1000), 0, middle, last}
+#define ISBNGRP_5DUMMY(digit, max, middle, last)        \
+          {((digit)*10000) + ((max)/10000), 0, middle, last}
+
 #define ISBNPUB_2DIGIT(grp) (((grp)+1)*1000000)
 #define ISBNPUB_3DIGIT(grp) (((grp)+1)*100000)
 #define ISBNPUB_4DIGIT(grp) (((grp)+1)*10000)
@@ -481,68 +613,7 @@ QChar ISBNValidator::checkSum13(const QString& input_) {
 #define ISBNPUB_7DIGIT(grp) (((grp)+1)*10)
 #define ISBNPUB_8DIGIT(grp) (((grp)+1)*1)
 
-// how to format an ISBN, after categorising it into a range of numbers.
-struct ISBNValidator::isbn_band ISBNValidator::bands[] = {
-  /* Groups 0 & 1 : English */
-  ISBNGRP_1DIGIT(0,     ISBNPUB_2DIGIT(19),      3, 9),
-  ISBNGRP_1DIGIT(0,     ISBNPUB_3DIGIT(699),     4, 9),
-  ISBNGRP_1DIGIT(0,     ISBNPUB_4DIGIT(8499),    5, 9),
-  ISBNGRP_1DIGIT(0,     ISBNPUB_5DIGIT(89999),   6, 9),
-  ISBNGRP_1DIGIT(0,     ISBNPUB_6DIGIT(949999),  7, 9),
-  ISBNGRP_1DIGIT(0,     ISBNPUB_7DIGIT(9999999), 8, 9),
-
-  ISBNGRP_1DIGIT(1,     ISBNPUB_5DIGIT(54999),   6, 9),
-  ISBNGRP_1DIGIT(1,     ISBNPUB_5DIGIT(86979),   6, 9),
-  ISBNGRP_1DIGIT(1,     ISBNPUB_6DIGIT(998999),  7, 9),
-  ISBNGRP_1DIGIT(1,     ISBNPUB_7DIGIT(9999999), 8, 9),
-  /* Group 2 : French */
-  ISBNGRP_1DIGIT(2,     ISBNPUB_2DIGIT(19),      3, 9),
-  ISBNGRP_1DIGIT(2,     ISBNPUB_3DIGIT(349),     4, 9),
-  ISBNGRP_1DIGIT(2,     ISBNPUB_5DIGIT(39999),   6, 9),
-  ISBNGRP_1DIGIT(2,     ISBNPUB_3DIGIT(699),     4, 9),
-  ISBNGRP_1DIGIT(2,     ISBNPUB_4DIGIT(8399),    5, 9),
-  ISBNGRP_1DIGIT(2,     ISBNPUB_5DIGIT(89999),   6, 9),
-  ISBNGRP_1DIGIT(2,     ISBNPUB_6DIGIT(949999),  7, 9),
-  ISBNGRP_1DIGIT(2,     ISBNPUB_7DIGIT(9999999), 8, 9),
-
-  /* Group 2 : German */
-  ISBNGRP_1DIGIT(3,     ISBNPUB_2DIGIT(19),      3, 9),
-  ISBNGRP_1DIGIT(3,     ISBNPUB_3DIGIT(699),     4, 9),
-  ISBNGRP_1DIGIT(3,     ISBNPUB_4DIGIT(8499),    5, 9),
-  ISBNGRP_1DIGIT(3,     ISBNPUB_5DIGIT(89999),   6, 9),
-  ISBNGRP_1DIGIT(3,     ISBNPUB_6DIGIT(949999),  7, 9),
-  ISBNGRP_1DIGIT(3,     ISBNPUB_7DIGIT(9999999), 8, 9),
-
-  ISBNGRP_1DIGIT(7,     ISBNPUB_2DIGIT(99),      0, 9),
-  /* Group 80 : Czech */
-  ISBNGRP_2DIGIT(80,    ISBNPUB_2DIGIT(19),      4, 9),
-  ISBNGRP_2DIGIT(80,    ISBNPUB_3DIGIT(699),     5, 9),
-  ISBNGRP_2DIGIT(80,    ISBNPUB_4DIGIT(8499),    6, 9),
-  ISBNGRP_2DIGIT(80,    ISBNPUB_5DIGIT(89999),   7, 9),
-  ISBNGRP_2DIGIT(80,    ISBNPUB_6DIGIT(949999),  8, 9),
-
-  /* Group 83 : Poland */
-  ISBNGRP_2DIGIT(83,    ISBNPUB_2DIGIT(19),      4, 9),
-  ISBNGRP_2DIGIT(83,    ISBNPUB_3DIGIT(599),     5, 9),
-  ISBNGRP_2DIGIT(83,    ISBNPUB_5DIGIT(69999),   7, 9),
-  ISBNGRP_2DIGIT(83,    ISBNPUB_4DIGIT(8499),    6, 9),
-  ISBNGRP_2DIGIT(83,    ISBNPUB_5DIGIT(89999),   7, 9),
-  ISBNGRP_2DIGIT(83,    ISBNPUB_6DIGIT(949999),  8, 9),
-
-  /* Group 90 * Netherlands */
-  ISBNGRP_2DIGIT(90,    ISBNPUB_2DIGIT(19),      4, 9),
-  ISBNGRP_2DIGIT(90,    ISBNPUB_3DIGIT(499),     5, 9),
-  ISBNGRP_2DIGIT(90,    ISBNPUB_4DIGIT(6999),    6, 9),
-  ISBNGRP_2DIGIT(90,    ISBNPUB_5DIGIT(79999),   7, 9),
-  ISBNGRP_2DIGIT(90,    ISBNPUB_6DIGIT(849999),  8, 9),
-  ISBNGRP_2DIGIT(90,    ISBNPUB_4DIGIT(8999),    6, 9),
-  ISBNGRP_2DIGIT(90,    ISBNPUB_7DIGIT(9999999), 9, 9),
-
-  ISBNGRP_2DIGIT(94,    ISBNPUB_2DIGIT(99),      0, 9),
-  ISBNGRP_3DIGIT(993,   ISBNPUB_2DIGIT(99),      0, 9),
-  ISBNGRP_4DIGIT(9989,  ISBNPUB_2DIGIT(99),      0, 9),
-  ISBNGRP_5DIGIT(99999, ISBNPUB_2DIGIT(99),      0, 9)
-};
+#include "isbnvalidator_range.h"
 
 bool Tellico::ISBNComparison::operator()(const QString& value1_, const QString& value2_) const {
   QString value1 = ISBNValidator::cleanValue(value1_).toUpper();
@@ -558,12 +629,12 @@ bool Tellico::ISBNComparison::operator()(const QString& value1_, const QString& 
     return false;
   }
   if(len1 == 13) {
-    ISBNValidator::fixup13(value1);
+    ISBNValidator::fixup13(value1, false /* validate only */);
   } else {
     value1 = ISBNValidator::isbn13(value1);
   }
   if(len2 == 13) {
-    ISBNValidator::fixup13(value2);
+    ISBNValidator::fixup13(value2, false /* validate only */);
   } else {
     value2 = ISBNValidator::isbn13(value2);
   }

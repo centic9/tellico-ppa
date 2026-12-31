@@ -44,7 +44,8 @@
 
 using Tellico::Export::GCstarExporter;
 
-GCstarExporter::GCstarExporter(Tellico::Data::CollPtr coll_) : Tellico::Export::Exporter(coll_),
+GCstarExporter::GCstarExporter(Tellico::Data::CollPtr coll_, const QUrl& baseUrl_)
+  : Tellico::Export::Exporter(coll_, baseUrl_),
     m_handler(nullptr),
     m_xsltFile(QStringLiteral("tellico2gcstar.xsl")) {
 }
@@ -60,6 +61,10 @@ QString GCstarExporter::formatString() const {
 
 QString GCstarExporter::fileFilter() const {
   return i18n("GCstar Data Files") + QLatin1String(" (*.gcs)") + QLatin1String(";;") + i18n("All Files") + QLatin1String(" (*)");
+}
+
+QString GCstarExporter::defaultFileExtension() const {
+  return QStringLiteral(".gcs");
 }
 
 bool GCstarExporter::exec() {
@@ -119,7 +124,7 @@ QString GCstarExporter::text() {
   }
 
   // now grab the XML
-  TellicoXMLExporter exporter(coll);
+  TellicoXMLExporter exporter(coll, QUrl());
   exporter.setEntries(entries());
   exporter.setFields(fields());
   exporter.setIncludeImages(false); // do not include images in XML
@@ -136,7 +141,7 @@ QWidget* GCstarExporter::widget(QWidget* parent_) {
 bool GCstarExporter::writeImages() {
   const QString imgDir = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QLatin1String("/gcstar/images/");
   QDir dir(imgDir);
-  if(!dir.exists() && !dir.mkpath(QLatin1String("."))) return false;
+  if(!dir.exists() && !dir.mkpath(QStringLiteral("."))) return false;
 
   ProgressItem& item = ProgressManager::self()->newProgressItem(this, QString(), false);
   item.setTotalSteps(entries().count());

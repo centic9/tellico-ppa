@@ -193,12 +193,7 @@ CollectionFieldsDialog::CollectionFieldsDialog(Tellico::Data::CollPtr coll_, QWi
   m_typeCombo->addItems(Data::Field::typeTitles());
   void (QComboBox::* activatedInt)(int) = &QComboBox::activated;
   connect(m_typeCombo, activatedInt, this, &CollectionFieldsDialog::slotModified);
-#if (QT_VERSION < QT_VERSION_CHECK(5, 14, 0))
-  void (QComboBox::* activatedString)(const QString&) = &QComboBox::activated;
-  connect(m_typeCombo, activatedString, this, &CollectionFieldsDialog::slotTypeChanged);
-#else
   connect(m_typeCombo, &QComboBox::textActivated, this, &CollectionFieldsDialog::slotTypeChanged);
-#endif
 
   label = new QLabel(i18n("Cate&gory:"), grid);
   layout->addWidget(label, ++row, 0);
@@ -400,7 +395,7 @@ void CollectionFieldsDialog::slotApply() {
 void CollectionFieldsDialog::applyChanges() {
   // start a command group, "Modify" is a generic term here since the commands could be add, modify, or delete
   if(m_notifyMode == NotifyKernel) {
-    emit beginCommandGroup(i18n("Modify Fields"));
+    Q_EMIT beginCommandGroup(i18n("Modify Fields"));
   }
 
   foreach(Data::FieldPtr field, m_copiedFields) {
@@ -432,7 +427,7 @@ void CollectionFieldsDialog::applyChanges() {
       }
     }
     if(m_notifyMode == NotifyKernel) {
-      emit modifyField(field);
+      Q_EMIT modifyField(field);
     } else {
       m_coll->modifyField(field);
     }
@@ -440,7 +435,7 @@ void CollectionFieldsDialog::applyChanges() {
 
   foreach(Data::FieldPtr field, m_newFields) {
     if(m_notifyMode == NotifyKernel) {
-      emit addField(field);
+      Q_EMIT addField(field);
     } else {
       m_coll->addField(field);
     }
@@ -471,7 +466,7 @@ void CollectionFieldsDialog::applyChanges() {
 
   if(fields.count() > 0) {
     if(m_notifyMode == NotifyKernel) {
-      emit reorderFields(fields);
+      Q_EMIT reorderFields(fields);
     } else {
       m_coll->reorderFields(fields);
     }
@@ -479,7 +474,7 @@ void CollectionFieldsDialog::applyChanges() {
 
   // commit command group
   if(m_notifyMode == NotifyKernel) {
-    emit endCommandGroup();
+    Q_EMIT endCommandGroup();
   }
 
   // now clear copied fields
@@ -487,7 +482,11 @@ void CollectionFieldsDialog::applyChanges() {
   // clear new ones, too
   m_newFields.clear();
 
-  m_currentField = static_cast<FieldListItem*>(m_fieldsWidget->currentItem())->field();
+  if(auto* item = dynamic_cast<FieldListItem*>(m_fieldsWidget->currentItem())) {
+    m_currentField = item->field();
+  } else {
+    m_currentField.reset();
+  }
 
   // the field type might have changed, so need to update the type combo list with possible values
   if(m_currentField) {
@@ -543,24 +542,35 @@ void CollectionFieldsDialog::slotDelete() {
   if(!m_currentField) {
     return;
   }
+  const int currentRow = m_fieldsWidget->currentRow();
+  if(currentRow < 0) {
+    m_currentField.reset();
+    return;
+  }
 
   if(m_newFields.contains(m_currentField)) {
     // remove field from vector before deleting item containing field
     m_newFields.removeAll(m_currentField);
   } else {
     if(m_notifyMode == NotifyKernel) {
-      emit removeField(m_currentField);
+      Q_EMIT removeField(m_currentField);
     } else {
       m_coll->removeField(m_currentField);
     }
-    emit signalCollectionModified();
+    Q_EMIT signalCollectionModified();
     m_buttonBox->button(QDialogButtonBox::Ok)->setEnabled(true);
   }
-  int currentRow = m_fieldsWidget->currentRow();
   delete m_fieldsWidget->takeItem(currentRow);
   m_fieldsWidget->setCurrentRow(qMin(currentRow, m_fieldsWidget->count()-1));
-  m_fieldsWidget->scrollToItem(m_fieldsWidget->currentItem());
-  m_currentField = static_cast<FieldListItem*>(m_fieldsWidget->currentItem())->field(); // QSharedData gets auto-deleted
+  if(auto* item = dynamic_cast<FieldListItem*>(m_fieldsWidget->currentItem())) {
+    m_fieldsWidget->scrollToItem(item);
+    m_currentField = item->field(); // QSharedData gets auto-deleted
+  } else {
+    m_currentField.reset();
+    m_btnDelete->setEnabled(false);
+    m_btnUp->setEnabled(false);
+    m_btnDown->setEnabled(false);
+  }
 }
 
 void CollectionFieldsDialog::slotTypeChanged(const QString& type_) {
@@ -631,6 +641,11 @@ void CollectionFieldsDialog::slotHighlightedChanged(int index_) {
 
   FieldListItem* item = dynamic_cast<FieldListItem*>(m_fieldsWidget->item(index_));
   if(!item) {
+    m_currentField.reset();
+    m_btnDelete->setEnabled(false);
+    m_btnUp->setEnabled(false);
+    m_btnDown->setEnabled(false);
+    m_updatingValues = false;
     return;
   }
 
@@ -691,12 +706,8 @@ void CollectionFieldsDialog::updateField() {
   }
 
   if(field->type() == Data::Field::Choice) {
-    static const QRegularExpression rx(QLatin1String("\\s*;\\s*"));
-#if (QT_VERSION < QT_VERSION_CHECK(5, 14, 0))
-    field->setAllowed(m_allowEdit->text().split(rx, QString::SkipEmptyParts));
-#else
+    static const QRegularExpression rx(QStringLiteral("\\s*;\\s*"));
     field->setAllowed(m_allowEdit->text().split(rx, Qt::SkipEmptyParts));
-#endif
     field->setProperty(QStringLiteral("minimum"), QString());
     field->setProperty(QStringLiteral("maximum"), QString());
   } else if(field->type() == Data::Field::Rating) {
@@ -756,6 +767,12 @@ void CollectionFieldsDialog::slotModified() {
     return;
   }
 
+  FieldListItem* item = dynamic_cast<FieldListItem*>(m_fieldsWidget->currentItem());
+  if(!item) {
+    m_currentField.reset();
+    return;
+  }
+
   m_modified = true;
 
   m_buttonBox->button(QDialogButtonBox::Ok)->setEnabled(true);
@@ -763,11 +780,11 @@ void CollectionFieldsDialog::slotModified() {
 
   if(!m_currentField) {
     myDebug() << "no current field!";
-    m_currentField = static_cast<FieldListItem*>(m_fieldsWidget->currentItem())->field();
+    m_currentField = item->field();
   }
 
   // color the text
-  static_cast<FieldListItem*>(m_fieldsWidget->currentItem())->setColored(true);
+  item->setColored(true);
 
   // check if copy exists already
   if(m_copiedFields.contains(m_currentField)) {
@@ -782,7 +799,7 @@ void CollectionFieldsDialog::slotModified() {
 
   m_currentField = new Data::Field(*m_currentField);
   m_copiedFields.append(m_currentField);
-  static_cast<FieldListItem*>(m_fieldsWidget->currentItem())->setField(m_currentField);
+  item->setField(m_currentField);
 }
 
 void CollectionFieldsDialog::updateTitle(const QString& title_) {
@@ -924,7 +941,8 @@ bool CollectionFieldsDialog::checkValues() {
   const QString title = m_currentField->title();
   // find total number of boxes with this title in case multiple new ones with same title were added
   int titleCount = m_fieldsWidget->findItems(title, Qt::MatchExactly).count();
-  if((m_coll->fieldByTitle(title) && m_coll->fieldNameByTitle(title) != m_currentField->name()) ||
+  auto field = m_coll->fieldByTitle(title);
+  if((field && field->name() != m_currentField->name()) ||
      titleCount > 1) {
     // already have a field with this title
     KMessageBox::error(this, i18n("A field with this title already exists. Please enter a different title."));
@@ -949,7 +967,7 @@ bool CollectionFieldsDialog::checkValues() {
   }
 
   // the combobox is disabled for single-category fields
-  if(!m_catCombo->isEnabled() && m_coll->fieldByTitle(title) && m_coll->fieldNameByTitle(title) != m_currentField->name()) {
+  if(!m_catCombo->isEnabled() && field && field->name() != m_currentField->name()) {
     KMessageBox::error(this, i18n("A field's title may not be the same as an existing category. "
                                   "Please enter a different title."));
     m_titleEdit->selectAll();

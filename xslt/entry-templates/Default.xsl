@@ -39,6 +39,8 @@
 <xsl:param name="linkcolor"/> <!-- link color -->
 
 <xsl:param name="collection-file"/> <!-- might have a link to parent collection -->
+<!-- which field is the title -->
+<xsl:param name="title-name" select="'title'"/>
 
 <xsl:key name="fieldsByName" match="tc:field" use="@name"/>
 <xsl:key name="fieldsByCat" match="tc:field" use="@category"/>
@@ -132,7 +134,7 @@
    }
   </style>
   <title>
-   <xsl:value-of select="tc:collection/tc:entry[1]//tc:title[1]"/>
+   <xsl:value-of select="tc:collection/tc:entry[1]//*[local-name() = $title-name][1]"/>
    <xsl:text>&#xa0;&#8211; </xsl:text>
    <xsl:value-of select="tc:collection/@title"/>
   </title>
@@ -156,9 +158,9 @@
  <xsl:variable name="entry" select="."/>
 
  <!-- first, show the title -->
- <xsl:if test=".//tc:title">
+ <xsl:if test=".//*[local-name() = $title-name]">
   <h1>
-   <xsl:for-each select=".//tc:title">
+   <xsl:for-each select=".//*[local-name() = $title-name]">
     <xsl:value-of select="."/>
     <xsl:if test="position() &lt; last()">
      <br/>
@@ -168,19 +170,19 @@
  </xsl:if>
 
  <!-- put the general category and all images in top table, one cell for each -->
- <xsl:variable name="cat1" select="key('fieldsByName','title')/@category"/>
+ <xsl:variable name="cat1" select="key('fieldsByName',$title-name)/@category"/>
  <table style="width:100%">
   <tr>
    <td style="vertical-align:top">
     <!-- show the general group, or more accurately, the title's group -->
-    <table class="category" style="width=100%">
+    <table class="category" style="width:100%">
      <tr class="category">
       <td colspan="2">
        <xsl:value-of select="$cat1"/>
       </td>
      </tr>
      <xsl:for-each select="key('fieldsByCat', $cat1)">
-      <xsl:if test="@name!='title'">
+      <xsl:if test="@name!=$title-name">
        <tr>
         <th>
          <xsl:value-of select="@title"/>
@@ -251,6 +253,9 @@
        </table>
       </td>
      </xsl:if>
+     <xsl:if test="not($image)">
+      <td/>
+     </xsl:if>
     </xsl:for-each>
    </xsl:if>
   </tr>
@@ -259,7 +264,11 @@
  <!-- write categories other than general and images -->
  <xsl:for-each select="$categories[. != $cat1 and
                        key('fieldsByCat',.)[1]/@type!=10]">
-  <xsl:if test="key('fieldsByCat', .)[@name != 'id' and @name != 'cdate' and @name != 'mdate']">
+  <xsl:variable name="cat" select="."/>
+  <!-- only show table and para fields if they are not empty -->
+  <xsl:if test="key('fieldsByCat', .)[@name != 'id' and @name != 'cdate' and @name != 'mdate'] and
+                ((key('fieldsByCat', .)[1]/@type != 2 and key('fieldsByCat', .)[1]/@type != 8) or
+                 $entry//*[local-name(.) = key('fieldsByCat', $cat)[1]/@name])">
   <table class="category">
    <tr class="category">
     <td colspan="2">
@@ -271,7 +280,7 @@
      <xsl:choose>
       <!-- paragraphs -->
       <xsl:when test="@type = 2">
-       <td>
+       <td colspan="2">
         <xsl:variable name="output" select="$entry/*[local-name(.)=current()/@name]"/>
         <xsl:if test="string-length($output)">
          <p>
@@ -284,7 +293,7 @@
       <!-- tables are field type 8 -->
       <!-- ok to put category name inside div instead of table here -->
       <xsl:when test="@type = 8">
-       <td>
+       <td colspan="2">
         <!-- look at number of columns -->
         <xsl:choose>
          <xsl:when test="tc:prop[@name = 'columns'] &gt; 1">

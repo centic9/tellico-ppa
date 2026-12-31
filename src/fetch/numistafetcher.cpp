@@ -29,7 +29,7 @@
 #include "../gui/combobox.h"
 #include "../utils/guiproxy.h"
 #include "../utils/string_utils.h"
-#include "../utils/mapvalue.h"
+#include "../utils/objvalue.h"
 #include "../tellico_debug.h"
 
 #include <KLocalizedString>
@@ -37,6 +37,8 @@
 #include <KJobUiDelegate>
 #include <KJobWidgets>
 #include <KConfigGroup>
+#include <KCountryFlagEmojiIconEngine>
+#include <KLanguageName>
 
 #include <QLabel>
 #include <QLineEdit>
@@ -47,11 +49,10 @@
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QJsonObject>
-#include <QStandardPaths>
 
 namespace {
   static const int NUMISTA_MAX_RETURNS_TOTAL = 20;
-  static const char* NUMISTA_API_URL = "https://api.numista.com/api/v1";
+  static const char* NUMISTA_API_URL = "https://api.numista.com/api/v3";
   static const char* NUMISTA_MAGIC_TOKEN = "2e19b8f32c5e8fbd96aeb2c0590d70458ef81d5b0657b1f6741685e1f9cf7a0983d7d0e0a2c69bcca7cfb4c08fde1c5a562e083e2d44a492a5e4b9c3d2a42a7c536a99f8511bfdbca9fb6d29f587fbbf";
 }
 
@@ -110,18 +111,21 @@ void NumistaFetcher::continueSearch() {
 
 void NumistaFetcher::doSearch() {
   QUrl u(QString::fromLatin1(NUMISTA_API_URL));
-  // all searches are for coins
-  u.setPath(u.path() + QStringLiteral("/coins"));
+  // all searches are for types
+  u.setPath(u.path() + QStringLiteral("/types"));
 
   if(m_apiKey.isEmpty()) {
     m_apiKey = Tellico::reverseObfuscate(NUMISTA_MAGIC_TOKEN);
   }
 
-  // pull out year, keep the regexp a little loose
-  QRegularExpression yearRX(QStringLiteral("[0-9]{4}"));
-  QRegularExpressionMatch match = yearRX.match(request().value());
-  if(match.hasMatch()) {
-    m_year = match.captured(0);
+  // pull out a single year, keep the regexp a little loose
+  static const QRegularExpression yearRX(QStringLiteral("[12][0-9]{3}(?!-)"));
+  auto it = yearRX.globalMatch(request().value());
+  if(it.hasNext()) {
+    auto match = it.next();
+    if(!it.hasNext()) { // avoid capturing the year if the search has multiple, like 1960-1980
+      m_year = match.captured(0);
+    }
   }
 
   QString queryString;
@@ -159,7 +163,7 @@ void NumistaFetcher::stop() {
     m_job = nullptr;
   }
   m_started = false;
-  emit signalDone(this);
+  Q_EMIT signalDone(this);
 }
 
 void NumistaFetcher::slotComplete(KJob* ) {
@@ -181,7 +185,7 @@ void NumistaFetcher::slotComplete(KJob* ) {
 
 #if 0
   myWarning() << "Remove debug from numistafetcher.cpp";
-  QFile f(QStringLiteral("/tmp/test.json"));
+  QFile f(QStringLiteral("/tmp/test-numista.json"));
   if(f.open(QIODevice::WriteOnly)) {
     QTextStream t(&f);
     t << data;
@@ -197,40 +201,40 @@ void NumistaFetcher::slotComplete(KJob* ) {
     stop();
     return;
   }
-  QJsonObject obj = doc.object();
+  const auto obj = doc.object();
 
   // check for error
-  if(obj.contains(QStringLiteral("error"))) {
-    const QString msg = obj.value(QStringLiteral("error")).toString();
+  if(obj.contains(QLatin1StringView("error"))) {
+    const QString msg = obj.value(QLatin1StringView("error")).toString();
     message(msg, MessageHandler::Error);
     myDebug() << "NumistaFetcher -" << msg;
     stop();
     return;
   }
 
-  m_total = obj.value(QLatin1String("count")).toInt();
+  m_total = obj.value(QLatin1StringView("count")).toInt();
   m_hasMoreResults = m_total > m_page*m_limit;
 
   int count = 0;
-  QJsonArray results = obj.value(QLatin1String("coins")).toArray();
+  QJsonArray results = obj.value(QLatin1StringView("types")).toArray();
   for(QJsonArray::const_iterator i = results.constBegin(); i != results.constEnd(); ++i) {
     if(count >= m_limit) {
       break;
     }
     QJsonObject result = (*i).toObject();
 
-    QString desc = result.value(QLatin1String("issuer")).toObject()
-                         .value(QLatin1String("name")).toString();
-    const QString minYear = result.value(QLatin1String("minYear")).toString();
+    QString desc = result.value(QLatin1StringView("issuer")).toObject()
+                         .value(QLatin1StringView("name")).toString();
+    const QString minYear = result.value(QLatin1StringView("min_year")).toString();
     if(!minYear.isEmpty()) {
-      desc += QLatin1Char('/') + minYear + QLatin1Char('-') + result.value(QLatin1String("maxYear")).toString();
+      desc += QLatin1Char('/') + minYear + QLatin1Char('-') + result.value(QLatin1StringView("max-year")).toString();
     }
-    QString title = result.value(QLatin1String("title")).toString();
+    QString title = result.value(QLatin1StringView("title")).toString();
     // some results include &quot;
-    title.replace(QLatin1String("&quot;"), QLatin1String("\""));
+    title.replace(QLatin1StringView("&quot;"), QLatin1StringView("\""));
     FetchResult* r = new FetchResult(this, title, desc);
-    m_matches.insert(r->uid, result.value(QLatin1String("id")).toInt());
-    emit signalResultFound(r);
+    m_matches.insert(r->uid, result.value(QLatin1StringView("id")).toInt());
+    Q_EMIT signalResultFound(r);
     ++count;
   }
 
@@ -249,7 +253,7 @@ Tellico::Data::EntryPtr NumistaFetcher::fetchEntryHook(uint uid_) {
   }
 
   QUrl url(QString::fromLatin1(NUMISTA_API_URL));
-  url.setPath(url.path() + QLatin1String("/coins/") + QString::number(m_matches[uid_]));
+  url.setPath(url.path() + QLatin1String("/types/") + QString::number(m_matches[uid_]));
 //  myDebug() << url.url();
   QPointer<KIO::StoredTransferJob> job = KIO::storedGet(url, KIO::NoReload, KIO::HideProgressInfo);
   job->addMetaData(QStringLiteral("customHTTPHeader"), QStringLiteral("Numista-API-Key: ") + m_apiKey);
@@ -311,58 +315,77 @@ Tellico::Data::EntryPtr NumistaFetcher::parseEntry(const QByteArray& data_) {
   Data::EntryPtr entry(new Data::Entry(coll));
   coll->addEntries(entry);
 
-  QVariantMap objectMap = doc.object().toVariantMap();
+  const auto obj = doc.object();
   // for type, try to tease out from title
   // use ruler name as a possible fallback
-  QRegularExpression titleQuote(QStringLiteral("\"(.+)\""));
-  QRegularExpressionMatch quoteMatch = titleQuote.match(mapValue(objectMap, "title"));
+  static const QRegularExpression titleQuote(QStringLiteral("\"(.+)\""));
+  auto quoteMatch = titleQuote.match(objValue(obj, "title"));
   if(quoteMatch.hasMatch()) {
     entry->setField(QStringLiteral("type"), quoteMatch.captured(1));
   } else {
-    entry->setField(QStringLiteral("type"), mapValue(objectMap, "ruler", "name"));
+    entry->setField(QStringLiteral("type"), objValue(obj, "ruler", "name"));
   }
 
-  entry->setField(QStringLiteral("denomination"), mapValue(objectMap, "value", "text"));
-  entry->setField(QStringLiteral("currency"), mapValue(objectMap, "value", "currency", "name"));
-  entry->setField(QStringLiteral("country"), mapValue(objectMap, "issuer", "name"));
-  entry->setField(QStringLiteral("mintmark"), mapValue(objectMap, "mintLetter"));
+  entry->setField(QStringLiteral("denomination"), objValue(obj, "value", "text"));
+  entry->setField(QStringLiteral("currency"), objValue(obj, "value", "currency", "name"));
+  entry->setField(QStringLiteral("country"), objValue(obj, "issuer", "name"));
+  entry->setField(QStringLiteral("mintmark"), objValue(obj, "mintLetter"));
 
   // if minyear = maxyear, then set the year of the coin
-  auto year = objectMap.value(QLatin1String("minYear"));
-  if(year == objectMap.value(QLatin1String("maxYear"))) {
-    entry->setField(QStringLiteral("year"), year.toString());
+  const auto year = obj[QLatin1StringView("min_year")];
+  if(year == obj[QLatin1StringView("max_year")]) {
+    entry->setField(QStringLiteral("year"), QString::number(year.toDouble()));
   } else if(!m_year.isEmpty()) {
     entry->setField(QStringLiteral("year"), m_year);
   }
 
-  entry->setField(QStringLiteral("obverse"), mapValue(objectMap, "obverse", "picture"));
-  entry->setField(QStringLiteral("reverse"), mapValue(objectMap, "reverse", "picture"));
-
-  const QString numista(QStringLiteral("numista"));
-  if(optionalFields().contains(numista)) {
-    Data::FieldPtr field(new Data::Field(numista, i18n("Numista Link"), Data::Field::URL));
-    field->setCategory(i18n("General"));
-    coll->addField(field);
-    entry->setField(numista, mapValue(objectMap, "url"));
-  }
+  entry->setField(QStringLiteral("obverse"), objValue(obj, "obverse", "picture"));
+  entry->setField(QStringLiteral("reverse"), objValue(obj, "reverse", "picture"));
 
   const QString desc(QStringLiteral("description"));
   if(!coll->hasField(desc) && optionalFields().contains(desc)) {
     Data::FieldPtr field(new Data::Field(desc, i18n("Description"), Data::Field::Para));
     coll->addField(field);
-    entry->setField(QStringLiteral("description"), mapValue(objectMap, "comments"));
+    entry->setField(QStringLiteral("description"), objValue(obj, "comments"));
   }
 
-  QVariantList refs = objectMap.value(QStringLiteral("references")).toList();
+  const auto allOptional = allOptionalFields();
+  const QString numista(QStringLiteral("numista"));
+  if(optionalFields().contains(numista)) {
+    if(!coll->hasField(numista)) {
+      Data::FieldPtr field(new Data::Field(numista, allOptional[numista], Data::Field::URL));
+      field->setCategory(i18n("General"));
+      coll->addField(field);
+    }
+    entry->setField(numista, objValue(obj, "url"));
+  }
+
+  const QString category(QStringLiteral("category"));
+  if(optionalFields().contains(category)) {
+    if(!coll->hasField(category)) {
+      Data::FieldPtr field(new Data::Field(category, allOptional[category]));
+      field->setCategory(i18n("General"));
+      field->setFlags(Data::Field::AllowCompletion | Data::Field::AllowGrouped);
+      coll->addField(field);
+    }
+    QString cat = objValue(obj, "category");
+    if(cat == QLatin1StringView("banknote")) cat = i18nc("Currency type", "Banknote");
+    else if(cat == QLatin1StringView("coin")) cat = i18nc("Currency type", "Coin");
+    entry->setField(category, cat);
+  }
+
   const QString krause(QStringLiteral("km"));
-  if(!coll->hasField(krause) && optionalFields().contains(krause)) {
-    Data::FieldPtr field(new Data::Field(krause, allOptionalFields().value(krause)));
-    field->setCategory(i18n("General"));
-    coll->addField(field);
-    foreach(const QVariant& ref, refs) {
-      QVariantMap refMap = ref.toMap();
-      if(mapValue(refMap, "catalogue", "code") == QLatin1String("KM")) {
-        entry->setField(krause, mapValue(refMap, "number"));
+  if(optionalFields().contains(krause)) {
+    if(!coll->hasField(krause)) {
+      Data::FieldPtr field(new Data::Field(krause, allOptional[krause]));
+      field->setCategory(i18n("General"));
+      coll->addField(field);
+    }
+    const auto refArray = obj[QLatin1StringView("references")].toArray();
+    for(const auto& ref : refArray) {
+      const auto refObj = ref.toObject();
+      if(objValue(refObj, "catalogue", "code") == QLatin1String("KM")) {
+        entry->setField(krause, objValue(refObj, "number"));
         // don't break out, there could be multiple KM values and we want the last one
       }
     }
@@ -401,6 +424,7 @@ Tellico::StringHash NumistaFetcher::allOptionalFields() {
   hash[QStringLiteral("obverse")] = i18n("Obverse");
   hash[QStringLiteral("reverse")] = i18n("Reverse");
   hash[QStringLiteral("km")] = i18nc("Standard catalog of world coins number", "Krause-Mishler");
+  hash[QStringLiteral("category")] = i18n("Category");
   return hash;
 }
 
@@ -423,12 +447,12 @@ NumistaFetcher::ConfigWidget::ConfigWidget(QWidget* parent_, const NumistaFetche
   label = new QLabel(i18n("Language: "), optionsWidget());
   l->addWidget(label, ++row, 0);
   m_langCombo = new GUI::ComboBox(optionsWidget());
-  QIcon iconUS(QStandardPaths::locate(QStandardPaths::GenericDataLocation,
-                                      QStringLiteral("kf5/locale/countries/us/flag.png")));
-  m_langCombo->addItem(iconUS, i18nc("Language", "English"), QLatin1String("en"));
-  QIcon iconFR(QStandardPaths::locate(QStandardPaths::GenericDataLocation,
-                                      QStringLiteral("kf5/locale/countries/fr/flag.png")));
-  m_langCombo->addItem(iconFR, i18nc("Language", "French"), QLatin1String("fr"));
+  m_langCombo->addItem(QIcon(new KCountryFlagEmojiIconEngine(QLatin1String("us"))),
+                       KLanguageName::nameForCode(QStringLiteral("en")),
+                       QLatin1String("en"));
+  m_langCombo->addItem(QIcon(new KCountryFlagEmojiIconEngine(QLatin1String("fr"))),
+                       KLanguageName::nameForCode(QStringLiteral("fr")),
+                       QLatin1String("fr"));
   void (GUI::ComboBox::* activatedInt)(int) = &GUI::ComboBox::activated;
   connect(m_langCombo, activatedInt, this, &ConfigWidget::slotSetModified);
   connect(m_langCombo, activatedInt, this, &ConfigWidget::slotLangChanged);
@@ -463,5 +487,5 @@ QString NumistaFetcher::ConfigWidget::preferredName() const {
 }
 
 void NumistaFetcher::ConfigWidget::slotLangChanged() {
-  emit signalName(preferredName());
+  Q_EMIT signalName(preferredName());
 }

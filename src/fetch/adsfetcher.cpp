@@ -23,6 +23,7 @@
  ***************************************************************************/
 
 #include "adsfetcher.h"
+#include "ratelimiter.h"
 #include "../translators/risimporter.h"
 #include "../entry.h"
 #include "../utils/string_utils.h"
@@ -43,14 +44,36 @@
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QUrlQuery>
+#include <QApplicationStatic>
+
+using namespace Qt::Literals::StringLiterals;
+
+using Tellico::Fetch::RateLimiter;
 
 namespace {
   static const int ADS_RETURNS_PER_REQUEST = 20;
   static const char* ADS_BASE_URL = "https://api.adsabs.harvard.edu/v1";
   static const char* ADS_API_KEY = "7b374b31c4b297d969245069dea91a517c35a3e899e16406de98d09271347645c0a86553c7b4f395de9299f0640f2d490f673c09c0aacabc8efa743e3e5b3e74d8eb2c753f6c4708132abcf1492cfb8f";
+
+  QList<RateLimiter::Tier> adsTiers() {
+    using namespace std::chrono_literals;
+    // https://ui.adsabs.harvard.edu/help/policies/rate-limits
+    return {{u"daily"_s, 5000, 24h,
+              {u"x-ratelimit-limit"_s,
+               u"x-ratelimit-remaining"_s,
+               u"x-ratelimit-reset"_s,
+               RateLimiter::ResetFormat::UnixSeconds}}};
+  }
+
+  Q_APPLICATION_STATIC(RateLimiter,
+                       s_adsRateLimiter,
+                       adsTiers())
+
+  RateLimiter& adsLimiter() {
+    return *s_adsRateLimiter;
+  }
 }
 
-using namespace Tellico;
 using Tellico::Fetch::ADSFetcher;
 
 ADSFetcher::ADSFetcher(QObject* parent_)
@@ -59,8 +82,7 @@ ADSFetcher::ADSFetcher(QObject* parent_)
   m_apiKey = Tellico::reverseObfuscate(ADS_API_KEY);
 }
 
-ADSFetcher::~ADSFetcher() {
-}
+ADSFetcher::~ADSFetcher() = default;
 
 QString ADSFetcher::source() const {
   return m_name.isEmpty() ? defaultName() : m_name;
@@ -102,7 +124,7 @@ void ADSFetcher::doSearch() {
   QUrlQuery q;
   q.addQueryItem(QStringLiteral("row"), QString::number(ADS_RETURNS_PER_REQUEST));
   q.addQueryItem(QStringLiteral("start"), QString::number(m_start));
-  q.addQueryItem(QStringLiteral("fl"), QLatin1String("bibcode,first_author,title,year"));
+  q.addQueryItem(QStringLiteral("fl"), QStringLiteral("bibcode,first_author,title,year"));
 
   auto queryValue = QUrl::toPercentEncoding(request().value());
   if(!queryValue.startsWith('"')) {
@@ -137,9 +159,16 @@ void ADSFetcher::doSearch() {
   u.setQuery(q);
 //  myDebug() << "search url: " << u.url();
 
-  m_job = getJob(u);
-  connect(m_job.data(), &KJob::result,
-          this, &ADSFetcher::slotComplete);
+  m_job = KIO::storedGet(u, KIO::NoReload, KIO::HideProgressInfo);
+  configureJob(m_job);
+  connect(m_job.data(), &KJob::result, this, &ADSFetcher::slotComplete);
+  if(!adsLimiter().addJob(m_job)) {
+    if(const auto msg = adsLimiter().rateMessage(); !msg.isEmpty()) {
+      myLog() << msg;
+      message(msg, MessageHandler::Warning);
+    }
+    stop();
+  }
 }
 
 void ADSFetcher::stop() {
@@ -151,7 +180,7 @@ void ADSFetcher::stop() {
     m_job = nullptr;
   }
   m_started = false;
-  emit signalDone(this);
+  Q_EMIT signalDone(this);
 }
 
 void ADSFetcher::slotComplete(KJob*) {
@@ -161,7 +190,7 @@ void ADSFetcher::slotComplete(KJob*) {
     return;
   }
 
-  QByteArray data = m_job->data();
+  const QByteArray data = m_job->data();
   if(data.isEmpty()) {
     myDebug() << "ADS - no data";
     stop();
@@ -190,31 +219,31 @@ void ADSFetcher::slotComplete(KJob*) {
     return;
   }
   const auto obj = doc.object();
-  const auto response = obj.value(QLatin1String("response")).toObject();
+  const auto response = obj.value(QLatin1StringView("response")).toObject();
   if(response.isEmpty()) {
-    const auto errorMsg = obj[QLatin1String("error")][QLatin1String("msg")].toString();
+    const auto errorMsg = obj[QLatin1StringView("error")][QLatin1StringView("msg")].toString();
     myDebug() << "No response:" << errorMsg;
     message(errorMsg, MessageHandler::Error);
     stop();
     return;
   }
-  m_total = response.value(QLatin1String("numFound")).toInt();
+  m_total = response.value(QLatin1StringView("numFound")).toInt();
 
-  QJsonArray results = response.value(QLatin1String("docs")).toArray();
+  QJsonArray results = response.value(QLatin1StringView("docs")).toArray();
   for(QJsonArray::const_iterator i = results.constBegin(); i != results.constEnd(); ++i) {
     if(!m_started) {
       // might get aborted
       break;
     }
     QJsonObject result = (*i).toObject();
-    const QString title = result.value(QLatin1String("title")).toArray().at(0).toString();
+    const QString title = result.value(QLatin1StringView("title")).toArray().at(0).toString();
     FetchResult* r = new FetchResult(this,
                                      title,
-                                     result.value(QLatin1String("first_author")).toString()
+                                     result.value(QLatin1StringView("first_author")).toString()
                                      + QLatin1Char('/')
-                                     + result.value(QLatin1String("year")).toString());
-    m_results.insert(r->uid, result.value(QLatin1String("bibcode")).toString());
-    emit signalResultFound(r);
+                                     + result.value(QLatin1StringView("year")).toString());
+    m_results.insert(r->uid, result.value(QLatin1StringView("bibcode")).toString());
+    Q_EMIT signalResultFound(r);
 //    myDebug() << "found" << title;
   }
   m_start = m_results.count();
@@ -246,12 +275,16 @@ Tellico::Data::EntryPtr ADSFetcher::fetchEntryHook(uint uid_) {
 
   QPointer<KIO::StoredTransferJob> job = KIO::storedHttpPost(payload, u, KIO::HideProgressInfo);
   job->addMetaData(QStringLiteral("content-type"), QStringLiteral("Content-Type: application/json"));
-  job->addMetaData(QStringLiteral("accept"), QStringLiteral("application/json"));
-  job->addMetaData(QStringLiteral("customHTTPHeader"), QStringLiteral("Authorization: Bearer ") + m_apiKey);
-  KJobWidgets::setWindow(job, GUI::Proxy::widget());
-  if(!job->exec()) {
-    myDebug() << "ADS: export failure";
-    myDebug() << job->errorString() << u;
+  configureJob(job);
+  const bool success = adsLimiter().execJob(job);
+  if(!success) {
+    if(const auto msg = adsLimiter().rateMessage(); !msg.isEmpty()) {
+      myLog() << msg;
+      message(msg, MessageHandler::Warning);
+    } else {
+      myDebug() << "ADS: export failure";
+      myDebug() << job->errorString() << u;
+    }
     return Data::EntryPtr();
   }
 
@@ -273,7 +306,7 @@ Tellico::Data::EntryPtr ADSFetcher::fetchEntryHook(uint uid_) {
     message(jsonError.errorString(), MessageHandler::Error);
     return Data::EntryPtr();
   }
-  Import::RISImporter imp(doc.object().value(QLatin1String("export")).toString());
+  Import::RISImporter imp(doc.object().value(QLatin1StringView("export")).toString());
   auto coll = imp.collection();
 
   if(coll->entryCount() == 0) {
@@ -295,12 +328,10 @@ Tellico::Fetch::FetchRequest ADSFetcher::updateRequest(Data::EntryPtr entry_) {
   return FetchRequest();
 }
 
-QPointer<KIO::StoredTransferJob> ADSFetcher::getJob(const QUrl& url_) {
-  QPointer<KIO::StoredTransferJob> job = KIO::storedGet(url_, KIO::NoReload, KIO::HideProgressInfo);
-  job->addMetaData(QStringLiteral("accept"), QStringLiteral("application/json"));
-  job->addMetaData(QStringLiteral("customHTTPHeader"), QStringLiteral("Authorization: Bearer ") + m_apiKey);
-  KJobWidgets::setWindow(job, GUI::Proxy::widget());
-  return job;
+void ADSFetcher::configureJob(QPointer<KIO::StoredTransferJob> job_) {
+  job_->addMetaData(QStringLiteral("accept"), QStringLiteral("application/json"));
+  job_->addMetaData(QStringLiteral("customHTTPHeader"), QStringLiteral("Authorization: Bearer ") + m_apiKey);
+  KJobWidgets::setWindow(job_, GUI::Proxy::widget());
 }
 
 Tellico::Fetch::ConfigWidget* ADSFetcher::configWidget(QWidget* parent_) const {

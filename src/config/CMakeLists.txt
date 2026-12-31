@@ -15,16 +15,17 @@ add_custom_target(tellico_config DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/tellico_con
 add_library(config STATIC ${config_STAT_SRCS})
 
 target_link_libraries(config
-    Qt${QT_MAJOR_VERSION}::Core
-    KF${KF_MAJOR_VERSION}::I18n
-    KF${KF_MAJOR_VERSION}::ConfigCore
-    KF${KF_MAJOR_VERSION}::ConfigGui
-    KF${KF_MAJOR_VERSION}::ConfigWidgets
+    Qt6::Core
+    KF6::I18n
+    KF6::ConfigCore
+    KF6::ConfigGui
+    KF6::ConfigWidgets
+    KF6::ColorScheme
 )
 
 ########### install files ###############
 
 install(FILES tellico_config.kcfg DESTINATION ${KDE_INSTALL_KCFGDIR})
-install(FILES tellico-rename.upd tellico.upd DESTINATION ${KDE_INSTALL_KCONFUPDATEDIR})
+install(FILES tellico.upd DESTINATION ${KDE_INSTALL_KCONFUPDATEDIR})
 
-install(PROGRAMS tellico-1-3-update.pl tellico-3-4-update.pl DESTINATION ${KDE_INSTALL_KCONFUPDATEDIR})
+install(PROGRAMS tellico-3-4-update.pl DESTINATION ${KDE_INSTALL_KCONFUPDATEDIR})

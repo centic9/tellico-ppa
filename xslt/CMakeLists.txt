@@ -20,12 +20,12 @@ set(XSLT_FILES
     dblp2tellico.xsl
     delicious2tellico.xsl
     dvd-logo.png
-    dvdfr2tellico.xsl
     gcstar2tellico.xsl
     giantbomb2tellico.xsl
     goodreads2tellico.xsl
     griffith2tellico.xsl
     hddvd-logo.png
+    isfdb2tellico.xsl
     MARC21slim2MODS3.xsl
     MARC21slimUtils.xsl
     mods2tellico.xsl

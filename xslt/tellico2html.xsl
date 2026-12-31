@@ -33,7 +33,7 @@
 
    Customize this file in order to print different columns of
    fields for each entry. Any version of this file in the user's
-   KDE home directory, such as $KDEHOME/share/apps/tellico/, will
+   data directory, such as ~/.local/share/tellico/, will
    override the system file.
    ===================================================================
 -->
@@ -44,12 +44,15 @@
 
 <xsl:output method="html"
             indent="yes"
-            doctype-public="-//W3C//DTD HTML 4.01//EN"
-            doctype-system="http://www.w3.org/TR/html4/strict.dtd"
+            doctype-public="-//W3C//DTD HTML 4.01 Transitional//EN"
+            doctype-system="http://www.w3.org/TR/html4/loose.dtd"
             encoding="utf-8"/>
 
 <!-- Sort using user's preferred language -->
 <xsl:param name="lang"/>
+
+<!-- which field is the title, used for creating link to entry files -->
+<xsl:param name="title-name" select="'title'"/>
 
 <!-- To choose which fields of each entry are printed, change the
      string to a space separated list of field names. To know what
@@ -76,12 +79,8 @@
 <xsl:param name="group-fields" select="'tc:authors/tc:author'"/>
 <xsl:param name="empty-group" select="'(Empty)'"/>
 
-<!-- Up to three fields may be used for sorting. -->
-<xsl:param name="sort-name1" select="'title'"/>
-<xsl:param name="sort-name2" select="''"/>
-<xsl:param name="sort-name3" select="''"/>
 <!-- This is the title just beside the collection name. It will
-     automatically list which fields are used for sorting. -->
+     list which fields are used for sorting. -->
 <xsl:param name="sort-title" select="''"/>
 
 <!--
@@ -97,23 +96,6 @@
 
 <xsl:param name="entrydir"/> <!-- dir where entry links are located -->
 <xsl:param name="link-entries" select="false()"/> <!-- link entries -->
-
-<!-- In case the field has multiple values, only sort by first one -->
-<xsl:variable name="sort1">
- <xsl:if test="string-length($sort-name1) &gt; 0">
-  <xsl:value-of select="concat('.//tc:', $sort-name1, '[1]')"/>
- </xsl:if>
-</xsl:variable>
-<xsl:variable name="sort2">
- <xsl:if test="string-length($sort-name2) &gt; 0">
-  <xsl:value-of select="concat('.//tc:', $sort-name2, '[1]')"/>
- </xsl:if>
-</xsl:variable>
-<xsl:variable name="sort3">
- <xsl:if test="string-length($sort-name3) &gt; 0">
-  <xsl:value-of select="concat('.//tc:', $sort-name3, '[1]')"/>
- </xsl:if>
-</xsl:variable>
 
 <xsl:key name="imagesById" match="tc:image" use="@id"/>
 <xsl:key name="entriesById" match="tc:entry" use="@id"/>
@@ -302,9 +284,6 @@
     <!-- If the entries are not being grouped, it's easy -->
     <xsl:when test="not($group-entries)">
      <xsl:for-each select="tc:entry">
-      <xsl:sort lang="$lang" select="dyn:evaluate($sort1)"/>
-      <xsl:sort lang="$lang" select="dyn:evaluate($sort2)"/>
-      <xsl:sort lang="$lang" select="dyn:evaluate($sort3)"/>
       <tr class="entry{position() mod 2}">
        <xsl:apply-templates select="."/>
       </tr>
@@ -340,12 +319,10 @@
      <!-- first, copy each entry and add a group attribute -->
      <xsl:variable name="listing">
       <xsl:for-each select="tc:entry">
-       <xsl:sort lang="$lang" select="dyn:evaluate($sort1)"/>
-       <xsl:sort lang="$lang" select="dyn:evaluate($sort2)"/>
-       <xsl:sort lang="$lang" select="dyn:evaluate($sort3)"/>
        <xsl:variable name="entry" select="."/>
+       <xsl:variable name="pos" select="position()"/>
        <xsl:for-each select="dyn:evaluate($group-fields)">
-        <tc:entry group="{.}" id="{$entry/@id}"/>
+        <tc:entry group="{.}" id="{$entry/@id}" pos="{$pos}"/>
        </xsl:for-each>
       </xsl:for-each>
      </xsl:variable>
@@ -354,6 +331,7 @@
      <xsl:variable name="sorted">
       <xsl:for-each select="exsl:node-set($listing)/tc:entry">
        <xsl:sort lang="$lang" select="@group"/>
+       <xsl:sort select="@pos"/>
        <!-- don't repeat an entry in the same group -->
        <xsl:if test="not(preceding-sibling::*[@group=current()/@group and @id=current()/@id])">
         <xsl:copy-of select="."/>
@@ -387,9 +365,6 @@
      <!-- don't forget entries in no group -->
      <xsl:if test="$group-fields">
       <xsl:for-each select="dyn:evaluate(concat('tc:entry[not(',$group-fields,')]'))">
-       <xsl:sort lang="$lang" select="dyn:evaluate($sort1)"/>
-       <xsl:sort lang="$lang" select="dyn:evaluate($sort2)"/>
-       <xsl:sort lang="$lang" select="dyn:evaluate($sort3)"/>
        <xsl:if test="position()=1">
         <tr>
          <td class="groupName">
@@ -433,13 +408,13 @@
 <xsl:template name="filename">
  <xsl:param name="entry"/>
  <xsl:variable name="bad-chars">
-  <xsl:value-of select="translate($entry//tc:title[1],
+  <xsl:value-of select="translate($entry//*[local-name() = $title-name][1],
                         'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-',
                         '')"/>
  </xsl:variable>
  <xsl:variable name="name">
   <!-- there should be at least as many underscores as bad characters -->
-  <xsl:value-of select="translate($entry//tc:title[1],
+  <xsl:value-of select="translate($entry//*[local-name() = $title-name][1],
                                   concat($bad-chars, $weird),
                                   '_________________________________________________________________________________')"/>
  </xsl:variable>
@@ -468,7 +443,7 @@
       </xsl:attribute>
      </xsl:if>
      <xsl:choose>
-      <xsl:when test="$link-entries and $field/@name = 'title'">
+      <xsl:when test="$link-entries and $field/@name = $title-name">
        <a>
         <xsl:attribute name="href">
          <xsl:call-template name="filename">
@@ -504,7 +479,7 @@
        <xsl:when test="$field/@type=8 and $field/tc:prop[@name = 'columns'] &gt; 1">
         <!-- italicize all columns after the first -->
         <xsl:value-of select="tc:column[1]"/>
-        <xsl:for-each select="tc:column[position &gt; 1]">
+        <xsl:for-each select="tc:column[position() &gt; 1]">
          <xsl:text> - </xsl:text>
          <em>
           <xsl:value-of select="."/>
@@ -537,7 +512,7 @@
           </xsl:call-template>
          </xsl:attribute>
          <xsl:attribute name="alt">
-          <xsl:value-of select="concat('[', $entry//tc:title[1], ']')"/>
+          <xsl:value-of select="concat('[', $entry//*[local-name() = $title-name][1], ']')"/>
          </xsl:attribute>
          <xsl:call-template name="image-size">
           <xsl:with-param name="limit-width" select="$image-width"/>
@@ -561,7 +536,7 @@
         <!-- finally, it's just a regular value -->
        <xsl:otherwise>
         <xsl:choose>
-         <xsl:when test="$link-entries and $field/@name = 'title'">
+         <xsl:when test="$link-entries and $field/@name = $title-name">
           <a>
            <xsl:attribute name="href">
             <xsl:call-template name="filename">

@@ -30,13 +30,13 @@
 #include "../datavectors.h"
 
 #include <QPointer>
-#include <QElapsedTimer>
 
 class KJob;
 namespace KIO {
   class StoredTransferJob;
 }
 
+class MusicBrainzFetcherTest;
 namespace Tellico {
 
   class XSLTHandler;
@@ -50,6 +50,8 @@ namespace Tellico {
  */
 class MusicBrainzFetcher : public Fetcher {
 Q_OBJECT
+
+friend class ::MusicBrainzFetcherTest;
 
 public:
   /**
@@ -105,7 +107,7 @@ private:
   int m_total;
   int m_offset;
   bool m_multiDiscTracks;
-  QElapsedTimer m_requestTimer;
+  bool m_mbidSearch;
 
   QHash<uint, Data::EntryPtr> m_entries;
   QPointer<KIO::StoredTransferJob> m_job;

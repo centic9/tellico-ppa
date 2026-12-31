@@ -1,0 +1,34 @@
+Index: git/src/entryview.cpp
+===================================================================
+--- git.orig/src/entryview.cpp	2026-12-31 10:53:52.386395362 +0100
++++ git/src/entryview.cpp	2026-12-31 10:54:35.779000000 +0100
+@@ -325,10 +325,12 @@
+   const QImage bgImage = gradientImage(GradientBackground, type);
+   const QImage headerImage = gradientImage(GradientHeader, type);
+ 
++  const QByteArray bgArray = Data::Image::byteArray(bgImage, "PNG").toBase64();
+   const QString bg = QStringLiteral("'data:image/png;base64,%1'")
+-                     .arg(Data::Image::byteArray(bgImage, "PNG").toBase64());
++                     .arg(QString::fromLocal8Bit(bgArray));
++  const QByteArray headerArray = Data::Image::byteArray(headerImage, "PNG").toBase64();
+   const QString hd = QStringLiteral("'data:image/png;base64,%1'")
+-                     .arg(Data::Image::byteArray(headerImage, "PNG").toBase64());
++                     .arg(QString::fromLocal8Bit(headerArray));
+   m_handler->addStringParam("gradient_bg",     bg.toLatin1());
+   m_handler->addStringParam("gradient_header", hd.toLatin1());
+ 
+@@ -394,10 +396,12 @@
+   const QImage bgImage = gradientImage(GradientBackground, collType, opt_);
+   const QImage headerImage = gradientImage(GradientHeader, collType, opt_);
+ 
++  QByteArray bgArray = Data::Image::byteArray(bgImage, "PNG").toBase64();
+   const QString bg = QStringLiteral("'data:image/png;base64,%1'")
+-                     .arg(Data::Image::byteArray(bgImage, "PNG").toBase64());
++                     .arg(QString::fromLocal8Bit(bgArray));
++  QByteArray headerArray = Data::Image::byteArray(headerImage, "PNG").toBase64();
+   const QString hd = QStringLiteral("'data:image/png;base64,%1'")
+-                     .arg(Data::Image::byteArray(headerImage, "PNG").toBase64());
++                     .arg(QString::fromLocal8Bit(headerArray));
+   m_handler->addStringParam("gradient_bg",     bg.toLatin1());
+   m_handler->addStringParam("gradient_header", hd.toLatin1());
+ }
